@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Recruitment Center — Live Monitoring Dashboard</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <!-- SheetJS (XLSX) for reading real Excel workbooks -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+    }
+    /* Custom subtle scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+    @keyframes slideIn {
+      from {
+        opacity: 0;
+        transform: translateY(-8px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+    .animate-slide-in {
+      animation: slideIn 0.25s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased min-h-screen flex flex-col">
+
+  <!-- Toast Notification Banner (No alert() used) -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Top Navigation Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+    <div class="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <!-- Brand / Title -->
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm shrink-0">
+          <i data-lucide="layout-dashboard" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <h1 class="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">Recruitment Center — Live Monitoring Dashboard</h1>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              Power Automate Synced
+            </span>
+          </div>
+          <p class="text-xs sm:text-sm text-slate-500 mt-0.5">
+            SharePoint <span class="font-medium text-slate-700">NewRecruit</span> List &bull; Excel Shadow DB (<span class="font-medium text-slate-700">Table2</span>) &bull; Real-Time Flow Alerts
+          </p>
+        </div>
+      </div>
+
+      <!-- Action Buttons -->
+      <div class="flex flex-wrap items-center gap-2.5">
+        <button onclick="openOneDriveModal()" class="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold bg-emerald-600 text-white hover:bg-emerald-700 transition shadow-sm cursor-pointer" title="Configure or sync automatic OneDrive Excel upload">
+          <i data-lucide="cloud-download" class="w-4 h-4"></i>
+          <span>OneDrive Excel Sync</span>
+        </button>
+
+        <button onclick="autoLoadExcelFromOneDrive(false)" class="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-sm font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition shadow-sm cursor-pointer" title="Fetch latest Recruitment Center Data.xlsx from OneDrive now">
+          <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Refresh Now</span>
+        </button>
+
+        <!-- Hidden File Input for Excel Upload -->
+        <input type="file" id="excel-upload-input" accept=".xlsx,.xls,.csv" class="hidden" />
+        
+        <button onclick="document.getElementById('excel-upload-input').click()" class="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 hover:border-slate-400 transition shadow-sm cursor-pointer">
+          <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-600"></i>
+          <span>Upload File (.xlsx)</span>
+        </button>
+
+        <button onclick="openNewEntryModal()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition shadow-sm cursor-pointer">
+          <i data-lucide="zap" class="w-4 h-4"></i>
+          <span>+ Simulate Flow Event</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content Container -->
+  <main class="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+
+    <!-- Top 5 Primary KPI Cards (This Week vs. This Month Side-by-Side) -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+      <!-- Card 1: Late Entry Alerts -->
+      <div class="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm flex flex-col justify-between">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200/80">
+              Created &ge; nJDate
+            </span>
+            <h3 class="text-sm font-bold text-slate-800 mt-2">Late Entry Alerts</h3>
+          </div>
+          <div class="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+            <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 mt-4 pt-3.5 border-t border-slate-100">
+          <div class="bg-rose-50/60 rounded-xl p-2.5 border border-rose-100">
+            <p class="text-[11px] font-semibold uppercase tracking-wider text-rose-700">This Week</p>
+            <p id="kpi-late-week" class="text-2xl font-bold text-rose-600 mt-0.5">0</p>
+          </div>
+          <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200/70">
+            <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">This Month</p>
+            <p id="kpi-late-month" class="text-2xl font-bold text-slate-900 mt-0.5">0</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 2: Thursday / Friday Entry Alerts -->
+      <div class="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm flex flex-col justify-between">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200/80">
+              Non-Late Thu / Fri
+            </span>
+            <h3 class="text-sm font-bold text-slate-800 mt-2">Thu / Fri Entry Alerts</h3>
+          </div>
+          <div class="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+            <i data-lucide="calendar-clock" class="w-5 h-5"></i>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 mt-4 pt-3.5 border-t border-slate-100">
+          <div class="bg-amber-50/60 rounded-xl p-2.5 border border-amber-100">
+            <p class="text-[11px] font-semibold uppercase tracking-wider text-amber-700">This Week</p>
+            <p id="kpi-thufri-week" class="text-2xl font-bold text-amber-600 mt-0.5">0</p>
+          </div>
+          <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200/70">
+            <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">This Month</p>
+            <p id="kpi-thufri-month" class="text-2xl font-bold text-slate-900 mt-0.5">0</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 3: Data Modified Alerts -->
+      <div class="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm flex flex-col justify-between">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-violet-50 text-violet-700 border border-violet-200/80">
+              Tracked Field Edits
+            </span>
+            <h3 class="text-sm font-bold text-slate-800 mt-2">Data Modified Alerts</h3>
+          </div>
+          <div class="w-10 h-10 rounded-xl bg-violet-50 text-violet-600 flex items-center justify-center shrink-0">
+            <i data-lucide="git-compare" class="w-5 h-5"></i>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 mt-4 pt-3.5 border-t border-slate-100">
+          <div class="bg-violet-50/60 rounded-xl p-2.5 border border-violet-100">
+            <p class="text-[11px] font-semibold uppercase tracking-wider text-violet-700">This Week</p>
+            <p id="kpi-modified-week" class="text-2xl font-bold text-violet-600 mt-0.5">0</p>
+          </div>
+          <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200/70">
+            <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">This Month</p>
+            <p id="kpi-modified-month" class="text-2xl font-bold text-slate-900 mt-0.5">0</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 4: Active Asset Request: Laptop -->
+      <div class="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm flex flex-col justify-between">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+              nJAssetRequest
+            </span>
+            <h3 class="text-sm font-bold text-slate-800 mt-2">Asset Request: Laptop</h3>
+          </div>
+          <div class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+            <i data-lucide="laptop" class="w-5 h-5"></i>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 mt-4 pt-3.5 border-t border-slate-100">
+          <div class="bg-emerald-50/60 rounded-xl p-2.5 border border-emerald-100">
+            <p class="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">This Week</p>
+            <p id="kpi-laptop-week" class="text-2xl font-bold text-emerald-600 mt-0.5">0</p>
+          </div>
+          <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200/70">
+            <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">This Month</p>
+            <p id="kpi-laptop-month" class="text-2xl font-bold text-slate-900 mt-0.5">0</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 5: Active Asset Request: Desktop -->
+      <div class="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm flex flex-col justify-between">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200/80">
+              nJAssetRequest
+            </span>
+            <h3 class="text-sm font-bold text-slate-800 mt-2">Asset Request: Desktop</h3>
+          </div>
+          <div class="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+            <i data-lucide="monitor" class="w-5 h-5"></i>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 mt-4 pt-3.5 border-t border-slate-100">
+          <div class="bg-indigo-50/60 rounded-xl p-2.5 border border-indigo-100">
+            <p class="text-[11px] font-semibold uppercase tracking-wider text-indigo-700">This Week</p>
+            <p id="kpi-desktop-week" class="text-2xl font-bold text-indigo-600 mt-0.5">0</p>
+          </div>
+          <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200/70">
+            <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">This Month</p>
+            <p id="kpi-desktop-month" class="text-2xl font-bold text-slate-900 mt-0.5">0</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Secondary Compact Summary Strip -->
+    <section class="bg-white rounded-2xl px-5 py-3.5 border border-slate-200/80 shadow-sm flex flex-wrap items-center justify-between gap-4 text-xs sm:text-sm">
+      <div class="flex flex-wrap items-center gap-4 sm:gap-6">
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-slate-500"></span>
+          <span class="text-slate-500">Total Candidate Records:</span>
+          <span id="strip-total-records" class="font-bold text-slate-900">0</span>
+        </div>
+        <div class="hidden sm:block h-4 w-px bg-slate-200"></div>
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-rose-500"></span>
+          <span class="text-slate-500">Combined Entry Alerts (Week / Month):</span>
+          <span class="font-bold text-slate-900"><span id="strip-combined-week" class="text-rose-600">0</span> / <span id="strip-combined-month">0</span></span>
+        </div>
+        <div class="hidden sm:block h-4 w-px bg-slate-200"></div>
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-violet-500"></span>
+          <span class="text-slate-500">Total Data Modified Alerts (All Time):</span>
+          <span id="strip-modified-count" class="font-bold text-violet-600">0</span>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 text-xs text-slate-500">
+        <i data-lucide="calendar-range" class="w-3.5 h-3.5 text-indigo-600"></i>
+        <span>Week: <strong id="label-week-range" class="text-slate-700">Nov 30 – Dec 6, 2026</strong> &bull; Month: <strong id="label-month-range" class="text-slate-700">Dec 2026</strong></span>
+      </div>
+    </section>
+
+    <!-- Main Split Layout: Left 65% Excel Database View | Right 35% Power Automate Alert Feed -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+      <!-- LEFT / MAIN PANEL (8 cols ~ 66% on lg+) -->
+      <div class="lg:col-span-8 bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden flex flex-col">
+        <!-- Panel Header & Controls -->
+        <div class="p-5 border-b border-slate-200 space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="px-2 py-0.5 rounded-md text-xs font-bold bg-emerald-100 text-emerald-800">EXCEL DB</span>
+                <h2 class="text-base sm:text-lg font-bold text-slate-900">Excel Database View (NewRecruit / Table2)</h2>
+                <span id="kpi-file-label" class="text-xs font-medium text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md">Recruitment Center Data.xlsx</span>
+              </div>
+              <p class="text-xs text-slate-500 mt-1">Click <span class="font-semibold text-slate-700">Edit</span> on any row to modify <code class="bg-slate-100 px-1 rounded">nJEID</code>, <code class="bg-slate-100 px-1 rounded">nJName</code>, <code class="bg-slate-100 px-1 rounded">nJDate</code>, or <code class="bg-slate-100 px-1 rounded">nJAssetRequest</code> and trigger a live Before vs. After alert.</p>
+            </div>
+            <span id="table-count-badge" class="text-xs font-medium text-slate-600 bg-slate-100 px-3 py-1.5 rounded-full self-start sm:self-auto shrink-0">
+              Showing 0 records
+            </span>
+          </div>
+
+          <!-- Search & Filter Bar -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-12 gap-2.5">
+            <div class="relative sm:col-span-2 xl:col-span-5">
+              <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+              <input
+                type="text"
+                id="search-input"
+                placeholder="Search ID, nJEID, Name, Position, Asset..."
+                class="w-full pl-10 pr-4 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition"
+              />
+            </div>
+
+            <select id="timeframe-filter" class="xl:col-span-2 px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition">
+              <option value="ALL">Timeframe: All</option>
+              <option value="WEEK">This Week</option>
+              <option value="MONTH">This Month</option>
+            </select>
+
+            <select id="asset-filter" class="xl:col-span-2 px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition">
+              <option value="ALL">Asset: All</option>
+              <option value="LAPTOP">Laptop</option>
+              <option value="DESKTOP">Desktop</option>
+            </select>
+
+            <select id="status-filter" class="xl:col-span-3 px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition">
+              <option value="ALL">Alert Type: All</option>
+              <option value="LATE">Late Entry</option>
+              <option value="THUFRI">Thu / Fri Entry</option>
+              <option value="ONTIME">On Time</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Responsive Table Wrapper -->
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500 select-none">
+                <th onclick="handleSort('ID')" class="py-3 px-3 cursor-pointer hover:text-indigo-600 transition whitespace-nowrap">
+                  <div class="flex items-center gap-1">ID <span id="sort-ID" class="text-slate-400">↕</span></div>
+                </th>
+                <th onclick="handleSort('nJEID')" class="py-3 px-3 cursor-pointer hover:text-indigo-600 transition whitespace-nowrap">
+                  <div class="flex items-center gap-1">nJEID <span id="sort-nJEID" class="text-slate-400">↕</span></div>
+                </th>
+                <th onclick="handleSort('nJName')" class="py-3 px-3 cursor-pointer hover:text-indigo-600 transition whitespace-nowrap">
+                  <div class="flex items-center gap-1">nJName <span id="sort-nJName" class="text-slate-400">↕</span></div>
+                </th>
+                <th id="th-nJPosition" onclick="handleSort('nJPosition')" class="py-3 px-3 cursor-pointer hover:text-indigo-600 transition whitespace-nowrap">
+                  <div class="flex items-center gap-1">Position <span id="sort-nJPosition" class="text-slate-400">↕</span></div>
+                </th>
+                <th id="th-nJCompanyList" onclick="handleSort('nJCompanyList')" class="py-3 px-3 cursor-pointer hover:text-indigo-600 transition whitespace-nowrap">
+                  <div class="flex items-center gap-1">Company <span id="sort-nJCompanyList" class="text-slate-400">↕</span></div>
+                </th>
+                <th onclick="handleSort('nJDate')" class="py-3 px-3 cursor-pointer hover:text-indigo-600 transition whitespace-nowrap">
+                  <div class="flex items-center gap-1">nJDate <span id="sort-nJDate" class="text-slate-400">↕</span></div>
+                </th>
+                <th onclick="handleSort('nJAssetRequest')" class="py-3 px-3 cursor-pointer hover:text-indigo-600 transition whitespace-nowrap">
+                  <div class="flex items-center gap-1">nJAssetRequest <span id="sort-nJAssetRequest" class="text-slate-400">↕</span></div>
+                </th>
+                <th class="py-3 px-3 text-right whitespace-nowrap">Action</th>
+              </tr>
+            </thead>
+            <tbody id="excel-table-body" class="divide-y divide-slate-100 text-xs sm:text-sm">
+              <!-- Rows injected via JS -->
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Empty Table State -->
+        <div id="empty-table-state" class="hidden py-12 px-4 text-center">
+          <div class="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
+            <i data-lucide="search-x" class="w-6 h-6"></i>
+          </div>
+          <p class="text-sm font-semibold text-slate-800">No matching candidate records found</p>
+          <p class="text-xs text-slate-500 mt-1">Try clearing your search filter or uploading your Excel sheet.</p>
+        </div>
+      </div>
+
+      <!-- RIGHT PANEL (4 cols ~ 34% on lg+): Power Automate Alert Feed -->
+      <div class="lg:col-span-4 bg-white rounded-2xl border border-slate-200/80 shadow-sm flex flex-col overflow-hidden lg:sticky lg:top-24 max-h-[820px]">
+        <!-- Feed Header -->
+        <div class="p-5 border-b border-slate-200 bg-gradient-to-r from-slate-900 to-indigo-950 text-white">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+              <div class="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center">
+                <i data-lucide="bell-ring" class="w-4 h-4 text-amber-300"></i>
+              </div>
+              <div>
+                <h2 class="text-base font-bold tracking-tight">Power Automate Alert Feed</h2>
+                <p class="text-xs text-indigo-200">Teams &amp; Flow Bot Live Stream</p>
+              </div>
+            </div>
+            <button onclick="clearAlerts()" class="text-xs text-indigo-200 hover:text-white underline cursor-pointer">
+              Clear
+            </button>
+          </div>
+
+          <!-- Filter Tabs -->
+          <div class="flex items-center gap-1.5 mt-4 overflow-x-auto pb-1">
+            <button onclick="setAlertTab('ALL')" data-tab="ALL" class="alert-tab px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-900 transition cursor-pointer whitespace-nowrap">
+              All Alerts (<span id="count-tab-ALL">0</span>)
+            </button>
+            <button onclick="setAlertTab('ENTRY')" data-tab="ENTRY" class="alert-tab px-3 py-1.5 rounded-lg text-xs font-medium bg-white/10 text-indigo-100 hover:bg-white/20 transition cursor-pointer whitespace-nowrap">
+              Late &amp; Thu/Fri (<span id="count-tab-ENTRY">0</span>)
+            </button>
+            <button onclick="setAlertTab('MODIFIED')" data-tab="MODIFIED" class="alert-tab px-3 py-1.5 rounded-lg text-xs font-medium bg-white/10 text-indigo-100 hover:bg-white/20 transition cursor-pointer whitespace-nowrap">
+              Modified (<span id="count-tab-MODIFIED">0</span>)
+            </button>
+          </div>
+        </div>
+
+        <!-- Scrollable Alert Cards Stream -->
+        <div id="alert-feed-container" class="p-4 space-y-3.5 overflow-y-auto flex-1 bg-slate-50/60">
+          <!-- Alert Cards injected via JS -->
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- MODAL 1: Inline Edit Record (Triggers Before vs. After Modified Flow Alert) -->
+  <div id="edit-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-lg w-full overflow-hidden animate-slide-in">
+      <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div class="flex items-center gap-2">
+          <span class="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center">
+            <i data-lucide="edit-3" class="w-4 h-4"></i>
+          </span>
+          <div>
+            <h3 class="text-base font-bold text-slate-900">Edit SharePoint / Excel Record</h3>
+            <p class="text-xs text-slate-500">Simulates <span class="font-medium text-slate-700">NewRecruit Data Modified Alert</span> flow</p>
+          </div>
+        </div>
+        <button onclick="closeEditModal()" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 cursor-pointer">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form id="edit-form" class="p-6 space-y-4">
+        <input type="hidden" id="edit-id" />
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">SharePoint ID (Read-Only)</label>
+            <input type="text" id="edit-id-display" disabled class="w-full px-3.5 py-2 text-sm bg-slate-100 border border-slate-200 rounded-xl text-slate-500 font-mono" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Employee ID (<span class="text-indigo-600">nJEID</span>)</label>
+            <input type="text" id="edit-njeid" required class="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Candidate Name (<span class="text-indigo-600">nJName</span>)</label>
+          <input type="text" id="edit-njname" required class="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Joining Date (<span class="text-indigo-600">nJDate</span>)</label>
+            <input type="date" id="edit-njdate" required class="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Modified By (Teams User)</label>
+            <input type="text" id="edit-modified-by" value="Mohamad Nasrullah" required class="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Asset Request (<span class="text-indigo-600">nJAssetRequest</span>)</label>
+          <input type="text" id="edit-njasset" placeholder="e.g., Laptop, Monitor, Mouse" class="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+
+        <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800 flex items-start gap-2">
+          <i data-lucide="info" class="w-4 h-4 shrink-0 mt-0.5 text-amber-600"></i>
+          <span>Only changes to <strong>nJEID</strong>, <strong>nJName</strong>, <strong>nJDate</strong>, or <strong>nJAssetRequest</strong> will generate a Before vs. After Teams alert card, matching your Power Automate condition.</span>
+        </div>
+
+        <div class="pt-2 flex items-center justify-end gap-2.5">
+          <button type="button" onclick="closeEditModal()" class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-xl text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition shadow-sm cursor-pointer">
+            Save &amp; Trigger Flow Check
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 2: Simulate New SharePoint Entry (Triggers Late / Thu-Fri Entry Flow) -->
+  <div id="new-entry-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-lg w-full overflow-hidden animate-slide-in">
+      <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div class="flex items-center gap-2">
+          <span class="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center">
+            <i data-lucide="user-plus" class="w-4 h-4"></i>
+          </span>
+          <div>
+            <h3 class="text-base font-bold text-slate-900">Simulate New SharePoint Entry</h3>
+            <p class="text-xs text-slate-500">Tests <span class="font-medium text-slate-700">Late Recruitment</span> &amp; <span class="font-medium text-slate-700">Thu/Fri Entry</span> nested conditions</p>
+          </div>
+        </div>
+        <button onclick="closeNewEntryModal()" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 cursor-pointer">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form id="new-entry-form" class="p-6 space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Employee ID (<span class="text-indigo-600">nJEID</span>)</label>
+            <input type="text" id="new-njeid" placeholder="e.g., LAG14" required class="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Company (<span class="text-indigo-600">nJCompanyList</span>)</label>
+            <select id="new-company" class="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              <option value="Lagenda Properties Berhad">Lagenda Properties Berhad</option>
+              <option value="Setia Awan Holdings">Setia Awan Holdings</option>
+              <option value="Taroba Construction">Taroba Construction</option>
+              <option value="Optima Properties">Optima Properties</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Candidate Name (<span class="text-indigo-600">nJName</span>)</label>
+            <input type="text" id="new-njname" placeholder="e.g., Ahmad Zulkifli" required class="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Position (<span class="text-indigo-600">nJPosition</span>)</label>
+            <input type="text" id="new-position" placeholder="e.g., Project Engineer" required class="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Joining Date (<span class="text-indigo-600">nJDate</span>)</label>
+            <input type="date" id="new-njdate" required class="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Simulated Keyed-In Date (<span class="text-indigo-600">Created</span>)</label>
+            <input type="date" id="new-created" required class="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1.5">Asset Request (<span class="text-indigo-600">nJAssetRequest</span>)</label>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <label class="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-indigo-50/50 cursor-pointer text-xs font-medium text-slate-700">
+              <input type="checkbox" name="new-asset-cb" value="Laptop" checked class="rounded text-indigo-600 focus:ring-indigo-500" />
+              <span>Laptop</span>
+            </label>
+            <label class="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-indigo-50/50 cursor-pointer text-xs font-medium text-slate-700">
+              <input type="checkbox" name="new-asset-cb" value="Desktop" class="rounded text-indigo-600 focus:ring-indigo-500" />
+              <span>Desktop</span>
+            </label>
+            <label class="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-indigo-50/50 cursor-pointer text-xs font-medium text-slate-700">
+              <input type="checkbox" name="new-asset-cb" value="Email" checked class="rounded text-indigo-600 focus:ring-indigo-500" />
+              <span>Email</span>
+            </label>
+            <label class="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-indigo-50/50 cursor-pointer text-xs font-medium text-slate-700">
+              <input type="checkbox" name="new-asset-cb" value="Monitor" class="rounded text-indigo-600 focus:ring-indigo-500" />
+              <span>Monitor</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="bg-indigo-50 border border-indigo-200 rounded-xl p-3 text-xs text-indigo-800 space-y-1">
+          <p class="font-semibold">Nested Flow Condition Logic (Priority Order):</p>
+          <p>1. If <code class="bg-white px-1 rounded">Created &ge; nJDate</code> &rarr; Fires <strong>🚨 Late Recruitment Entry Alert</strong></p>
+          <p>2. Else if <code class="bg-white px-1 rounded">Created</code> is Thursday or Friday &rarr; Fires <strong>📅 Thu/Fri Entry Alert</strong></p>
+        </div>
+
+        <div class="pt-2 flex items-center justify-end gap-2.5">
+          <button type="button" onclick="closeNewEntryModal()" class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-xl text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition shadow-sm cursor-pointer">
+            Insert to Excel &amp; Run Flow
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 3: OneDrive Excel Auto-Upload Configuration -->
+  <div id="onedrive-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-lg w-full overflow-hidden animate-slide-in">
+      <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div class="flex items-center gap-2">
+          <span class="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
+            <i data-lucide="cloud-download" class="w-4 h-4"></i>
+          </span>
+          <div>
+            <h3 class="text-base font-bold text-slate-900">Automatic OneDrive Excel Upload</h3>
+            <p class="text-xs text-slate-500">Auto-reads <span class="font-medium text-slate-700">Recruitment Center Data.xlsx</span> on open &amp; every 60s</p>
+          </div>
+        </div>
+        <button onclick="closeOneDriveModal()" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 cursor-pointer">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form id="onedrive-form" class="p-6 space-y-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">OneDrive / SharePoint Link to <span class="text-emerald-700">Recruitment Center Data.xlsx</span></label>
+          <input
+            type="url"
+            id="onedrive-excel-url"
+            placeholder="https://...-my.sharepoint.com/:x:/g/personal/... or leave blank for same folder"
+            class="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          />
+          <p class="text-[11px] text-slate-500 mt-1">
+            Tip: In OneDrive, click <strong>Share &rarr; Copy Link</strong> (set to <em>Anyone with the link can view</em>) and paste it above. The dashboard automatically converts it to a direct Excel stream.
+          </p>
+        </div>
+
+        <div class="flex items-center justify-between bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-200">
+          <div>
+            <p class="text-xs font-semibold text-slate-800">Auto-Refresh Every 60 Seconds</p>
+            <p class="text-[11px] text-slate-500">Automatically pulls Power Automate updates in the background</p>
+          </div>
+          <input type="checkbox" id="onedrive-auto-poll" checked class="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer" />
+        </div>
+
+        <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-900 space-y-1">
+          <p class="font-semibold">Zero-Config Same-Folder Option:</p>
+          <p>If this dashboard and <code class="bg-white px-1 rounded">Recruitment Center Data.xlsx</code> are stored in the same OneDrive/SharePoint folder, leave the URL blank—it will auto-upload <code class="bg-white px-1 rounded">./Recruitment Center Data.xlsx</code> automatically.</p>
+        </div>
+
+        <div class="pt-2 flex items-center justify-between gap-2.5">
+          <button type="button" onclick="clearOneDriveConfig()" class="px-3 py-2 rounded-xl text-xs font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer">
+            Reset URL
+          </button>
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="closeOneDriveModal()" class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition cursor-pointer">Cancel</button>
+            <button type="submit" class="px-4 py-2 rounded-xl text-sm font-semibold bg-emerald-600 text-white hover:bg-emerald-700 transition shadow-sm cursor-pointer">
+              Save &amp; Auto-Load Excel
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- External Application JavaScript -->
+  <script src="app.js"></script>
+</body>
+</html>
