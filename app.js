@@ -3,11 +3,10 @@
 // =========================================================================
 const STORAGE_KEY_CANDIDATES = "recruitment_dashboard_candidates_v2";
 const STORAGE_KEY_MOD_ALERTS = "recruitment_dashboard_mod_alerts_v1";
-const STORAGE_KEY_ONEDRIVE_URL = "recruitment_dashboard_onedrive_excel_url_v1";
-const STORAGE_KEY_ONEDRIVE_POLL = "recruitment_dashboard_onedrive_poll_v1";
 const DEFAULT_EXCEL_FILENAME = "Recruitment Center Data.xlsx";
+const AUTO_SYNC_INTERVAL_MS = 30000; // Auto-sync every 30 seconds
 
-let oneDrivePollTimer = null;
+let autoSyncTimer = null;
 
 function getTodayISO() {
   const now = new Date();
@@ -221,7 +220,7 @@ function saveModAlertsToStorage() {
 }
 
 // =========================================================================
-// 3. ROW MAPPING & AUTOMATIC ONEDRIVE EXCEL UPLOAD / SYNC
+// 3. AUTOMATIC LIVE SYNC (POWER AUTOMATE JSON & SAME-FOLDER EXCEL)
 // =========================================================================
 function mapRawRowsToCandidates(rawRows) {
   return rawRows.map((row, idx) => {
@@ -258,32 +257,10 @@ function mapRawRowsToCandidates(rawRows) {
   });
 }
 
-// Converts OneDrive / SharePoint sharing links into direct binary download URLs
-function normalizeOneDriveExcelUrl(rawUrl) {
-  const trimmed = (rawUrl || "").trim();
-  if (!trimmed) return "";
-
-  try {
-    const urlObj = new URL(trimmed);
-    if (
-      urlObj.hostname.includes("sharepoint.com") ||
-      urlObj.hostname.includes("onedrive.live.com") ||
-      urlObj.hostname.includes("1drv.ms")
-    ) {
-      urlObj.searchParams.set("download", "1");
-      return urlObj.toString();
-    }
-    return trimmed;
-  } catch (err) {
-    return trimmed;
-  }
-}
-
 function parseExcelArrayBuffer(arrayBuffer, sourceLabel, isSilent = false) {
   const data = new Uint8Array(arrayBuffer);
   const workbook = XLSX.read(data, { type: "array" });
 
-  // Prefer sheet named Table2 if present, otherwise use the first worksheet
   const targetSheetName = workbook.SheetNames.includes("Table2")
     ? "Table2"
     : workbook.SheetNames[0];
@@ -301,9 +278,10 @@ function parseExcelArrayBuffer(arrayBuffer, sourceLabel, isSilent = false) {
   candidates = parsedCandidates;
   saveCandidatesToStorage();
 
+  const nowTime = new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
   const fileLabel = document.getElementById("kpi-file-label");
   if (fileLabel) {
-    fileLabel.textContent = `${sourceLabel} (${parsedCandidates.length} rows)`;
+    fileLabel.textContent = `${sourceLabel} • Synced ${nowTime}`;
   }
 
   const seenIds = new Set();
@@ -320,83 +298,30 @@ function parseExcelArrayBuffer(arrayBuffer, sourceLabel, isSilent = false) {
   renderAll();
   if (!isSilent) {
     if (duplicateIds.size > 0) {
-      showToast(`Auto-loaded ${parsedCandidates.length} rows, but duplicate ID(s) found: ${Array.from(duplicateIds).join(", ")}.`, "warning");
+      showToast(`Loaded ${parsedCandidates.length} rows, but duplicate ID(s) found: ${Array.from(duplicateIds).join(", ")}.`, "warning");
     } else {
-      showToast(`Auto-uploaded ${parsedCandidates.length} live rows from OneDrive (${sourceLabel})!`, "success");
+      showToast(`Synced ${parsedCandidates.length} live rows from "${sourceLabel}"!`, "success");
     }
   }
   return true;
 }
 
-async function autoLoadExcelFromOneDrive(isSilent = false) {
-  const savedUrl = (localStorage.getItem(STORAGE_KEY_ONEDRIVE_URL) || "").trim();
-  const candidatesToTry = [];
-
-  if (savedUrl) {
-    candidatesToTry.push({
-      url: normalizeOneDriveExcelUrl(savedUrl),
-      label: "OneDrive Live .xlsx"
-    });
-  }
-
-  // Always try same-folder relative Excel file as automatic zero-config source
-  candidatesToTry.push({
-    url: `./${encodeURIComponent(DEFAULT_EXCEL_FILENAME)}?t=${Date.now()}`,
-    label: DEFAULT_EXCEL_FILENAME
-  });
-
-  for (const source of candidatesToTry) {
-    try {
-      const response = await fetch(source.url, { cache: "no-store" });
-      if (!response.ok) continue;
-
-      const contentType = (response.headers.get("content-type") || "").toLowerCase();
-      if (contentType.includes("text/html")) {
-        throw new Error("OneDrive returned a login/preview HTML page instead of raw .xlsx binary.");
-      }
-
-      const buffer = await response.arrayBuffer();
-      const loaded = parseExcelArrayBuffer(buffer, source.label, isSilent);
-      if (loaded) return true;
-    } catch (err) {
-      console.warn(`Could not fetch Excel from ${source.label}:`, err);
-    }
-  }
-
-  // Fallback: check if Power Automate synced table2_data.json in the same folder
-  const jsonLoaded = await syncFromOneDriveJson(true);
-  if (jsonLoaded) {
-    if (!isSilent) {
-      showToast("Synced live data from OneDrive JSON bridge (table2_data.json)!", "success");
-    }
-    return true;
-  }
-
-  if (!isSilent) {
-    if (savedUrl) {
-      showToast("OneDrive blocked direct browser fetch (CORS/Auth). Click 'Manual Upload (.xlsx)' or place Recruitment Center Data.xlsx in this folder.", "warning");
-    } else {
-      showToast("No OneDrive Excel URL configured yet. Click 'OneDrive Excel Sync' to paste your link.", "info");
-    }
-  }
-  return false;
-}
-
-async function syncFromOneDriveJson(isSilent = false) {
+async function syncFromTable2Json(isSilent = false) {
   try {
     const response = await fetch(`./table2_data.json?t=${Date.now()}`, { cache: "no-store" });
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+      return { status: "missing" };
     }
 
     const payload = await response.json();
-    const rows = Array.isArray(payload) ? payload : (Array.isArray(payload.value) ? payload.value : []);
+    const rows = Array.isArray(payload)
+      ? payload
+      : (Array.isArray(payload.value)
+        ? payload.value
+        : (Array.isArray(payload.rows) ? payload.rows : []));
 
     if (rows.length === 0) {
-      if (!isSilent) {
-        showToast("table2_data.json currently has 0 rows. Run your Power Automate flow once to populate it.", "info");
-      }
-      return false;
+      return { status: "empty" };
     }
 
     const incoming = mapRawRowsToCandidates(rows);
@@ -418,81 +343,65 @@ async function syncFromOneDriveJson(isSilent = false) {
     }
 
     saveCandidatesToStorage();
+    const nowTime = new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
     const fileLabel = document.getElementById("kpi-file-label");
     if (fileLabel) {
-      fileLabel.textContent = `${candidates.length} records (OneDrive Live)`;
+      fileLabel.textContent = `Live Cloud Sync • ${nowTime}`;
     }
 
     renderAll();
     if (!isSilent) {
-      showToast(`Synced ${incoming.length} live row(s) from OneDrive (table2_data.json)!`, "success");
+      showToast(`Auto-synced ${incoming.length} live record(s) from Power Automate!`, "success");
     }
-    return true;
+    return { status: "synced" };
   } catch (err) {
-    if (!isSilent) {
-      showToast("table2_data.json not found in this folder yet. Showing cached/uploaded data.", "info");
+    return { status: "missing" };
+  }
+}
+
+async function autoSyncDashboardData(isSilent = false) {
+  // 1. Priority: Check Power Automate live JSON feed (table2_data.json in repo/folder)
+  const jsonResult = await syncFromTable2Json(isSilent);
+  if (jsonResult.status === "synced") return true;
+
+  // 2. Fallback: Check same-folder Recruitment Center Data.xlsx (works on local server / OneDrive folder)
+  try {
+    const response = await fetch(`./${encodeURIComponent(DEFAULT_EXCEL_FILENAME)}?t=${Date.now()}`, { cache: "no-store" });
+    if (response.ok) {
+      const contentType = (response.headers.get("content-type") || "").toLowerCase();
+      if (!contentType.includes("text/html")) {
+        const buffer = await response.arrayBuffer();
+        const excelSynced = parseExcelArrayBuffer(buffer, DEFAULT_EXCEL_FILENAME, isSilent);
+        if (excelSynced) return true;
+      }
     }
-    return false;
+  } catch (err) {
+    console.warn("Same-folder Excel check skipped:", err);
   }
-}
 
-function startOneDriveAutoPoll() {
-  if (oneDrivePollTimer) {
-    clearInterval(oneDrivePollTimer);
-    oneDrivePollTimer = null;
+  const fileLabel = document.getElementById("kpi-file-label");
+  if (fileLabel && fileLabel.textContent === "Auto-Syncing...") {
+    fileLabel.textContent = "Awaiting First Flow Sync / Excel Upload";
   }
-  const pollEnabled = localStorage.getItem(STORAGE_KEY_ONEDRIVE_POLL) !== "false";
-  if (pollEnabled) {
-    oneDrivePollTimer = setInterval(() => {
-      autoLoadExcelFromOneDrive(true);
-    }, 60000);
+
+  if (!isSilent) {
+    if (jsonResult.status === "empty") {
+      showToast("Local table2_data.json has 0 rows (showing cached 58 records). Pull latest from GitHub or upload .xlsx.", "info");
+    } else {
+      showToast("No live table2_data.json or local Excel found yet. Trigger Power Automate or click 'Upload Excel (.xlsx)'.", "info");
+    }
   }
+  return false;
 }
 
-function openOneDriveModal() {
-  const savedUrl = localStorage.getItem(STORAGE_KEY_ONEDRIVE_URL) || "";
-  const pollEnabled = localStorage.getItem(STORAGE_KEY_ONEDRIVE_POLL) !== "false";
-
-  const urlInput = document.getElementById("onedrive-excel-url");
-  const pollInput = document.getElementById("onedrive-auto-poll");
-  if (urlInput) urlInput.value = savedUrl;
-  if (pollInput) pollInput.checked = pollEnabled;
-
-  const modal = document.getElementById("onedrive-modal");
-  modal.classList.remove("hidden");
-  modal.classList.add("flex");
-  if (window.lucide) window.lucide.createIcons();
-}
-
-function closeOneDriveModal() {
-  const modal = document.getElementById("onedrive-modal");
-  modal.classList.add("hidden");
-  modal.classList.remove("flex");
-}
-
-function clearOneDriveConfig() {
-  localStorage.removeItem(STORAGE_KEY_ONEDRIVE_URL);
-  const urlInput = document.getElementById("onedrive-excel-url");
-  if (urlInput) urlInput.value = "";
-  showToast("Cleared saved OneDrive Excel URL.", "info");
-}
-
-document.getElementById("onedrive-form").addEventListener("submit", async function (e) {
-  e.preventDefault();
-  const urlVal = (document.getElementById("onedrive-excel-url").value || "").trim();
-  const pollVal = document.getElementById("onedrive-auto-poll").checked;
-
-  if (urlVal) {
-    localStorage.setItem(STORAGE_KEY_ONEDRIVE_URL, urlVal);
-  } else {
-    localStorage.removeItem(STORAGE_KEY_ONEDRIVE_URL);
+function startAutomaticSyncLoop() {
+  if (autoSyncTimer) {
+    clearInterval(autoSyncTimer);
   }
-  localStorage.setItem(STORAGE_KEY_ONEDRIVE_POLL, String(pollVal));
-
-  closeOneDriveModal();
-  startOneDriveAutoPoll();
-  await autoLoadExcelFromOneDrive(false);
-});
+  autoSyncTimer = setInterval(() => {
+    autoSyncDashboardData(true);
+  }, AUTO_SYNC_INTERVAL_MS);
+}
 
 // =========================================================================
 // 4. ENTRY RULE EVALUATION, ASSET MATCHING & ESCAPING
@@ -501,7 +410,6 @@ function evaluateEntryStatus(row) {
   const created = parseLocalDate(row.Created);
   const joinDate = parseLocalDate(row.nJDate);
 
-  // If Created is not stored in Excel yet, do not falsely mark as Late Entry
   if (!created) {
     return { isLate: false, isThuFri: false, dayName: "" };
   }
@@ -696,7 +604,7 @@ function renderTable() {
 
   countBadge.textContent = `Showing ${filtered.length} of ${candidates.length} records`;
 
-  // Auto-hide Position / Company columns if all rows are blank (e.g., standard 6-column Excel Table2)
+  // Auto-collapse Position / Company columns when empty so all active columns & buttons fit cleanly
   const hasPositionData = candidates.some(r => r.nJPosition && String(r.nJPosition).trim() !== "");
   const hasCompanyData = candidates.some(r => r.nJCompanyList && String(r.nJCompanyList).trim() !== "");
 
@@ -1119,6 +1027,6 @@ window.addEventListener("DOMContentLoaded", () => {
   modificationAlerts = loadModAlertsFromStorage();
   renderAll();
   if (window.lucide) window.lucide.createIcons();
-  autoLoadExcelFromOneDrive(true);
-  startOneDriveAutoPoll();
+  autoSyncDashboardData(true);
+  startAutomaticSyncLoop();
 });
