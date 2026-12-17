@@ -12,46 +12,50 @@ const AUTO_SYNC_INTERVAL_MS = 30000; // Sync automatically every 30 seconds
 
 const DEFAULT_CANDIDATES = [
   {
-    ID: 3168,
-    nJEID: "LGD02362",
-    nJName: "MUHAMMAD KHALISH HARITH BIN KHAIRUL IZAM",
+    ID: 1,
+    nJEID: "SAMPLE-001",
+    nJName: "SAMPLE CANDIDATE ONE",
     nJPosition: "",
     nJCompanyList: "",
     nJDate: "2026-12-21",
     Created: "2026-12-09",
+    Modified: "",
     nJAssetRequest: "Access Card, Desktop, Email",
     isModified: false
   },
   {
-    ID: 3167,
+    ID: 2,
     nJEID: "",
-    nJName: "GOO MAY SHYN",
+    nJName: "SAMPLE CANDIDATE TWO",
     nJPosition: "",
     nJCompanyList: "",
     nJDate: "2027-01-04",
     Created: "2026-12-08",
+    Modified: "",
     nJAssetRequest: "Access Card, Email, Laptop",
     isModified: false
   },
   {
-    ID: 3166,
-    nJEID: "LGD02361",
-    nJName: "SITI QAISARAH BINTI ZAIDI",
+    ID: 3,
+    nJEID: "SAMPLE-003",
+    nJName: "SAMPLE CANDIDATE THREE",
     nJPosition: "",
     nJCompanyList: "",
     nJDate: "2026-12-21",
     Created: "2026-12-04",
+    Modified: "",
     nJAssetRequest: "Desktop, Email",
     isModified: false
   },
   {
-    ID: 3165,
-    nJEID: "LGD02360",
-    nJName: "NORFARZILAH BINTI MOHD AMIN",
+    ID: 4,
+    nJEID: "SAMPLE-004",
+    nJName: "SAMPLE CANDIDATE FOUR",
     nJPosition: "",
     nJCompanyList: "",
     nJDate: "2026-12-07",
     Created: "2026-12-03",
+    Modified: "",
     nJAssetRequest: "Email, Laptop",
     isModified: false
   }
@@ -81,7 +85,8 @@ function loadCandidatesFromStorage() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
+        // Re-normalize cached rows so any previously stored DD/MM/YYYY dates are repaired
+        return normalizeIncomingRows(parsed);
       }
     }
   } catch (err) {
@@ -148,17 +153,14 @@ function isDarkModeActive() {
 }
 
 function updateThemeToggleUI(isDark) {
-  const btn = document.getElementById("theme-toggle-btn");
   const icon = document.getElementById("theme-toggle-icon");
   const label = document.getElementById("theme-toggle-label");
-  if (!btn || !icon || !label) return;
+  if (!icon || !label) return;
 
   if (isDark) {
-    btn.className = "inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium bg-amber-400/15 text-amber-200 border border-amber-300/30 hover:bg-amber-400/25 backdrop-blur-xs transition cursor-pointer";
     icon.setAttribute("data-lucide", "sun");
     label.textContent = "Light Mode";
   } else {
-    btn.className = "inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium bg-white/10 text-indigo-100 border border-white/15 hover:bg-white/20 backdrop-blur-xs transition cursor-pointer";
     icon.setAttribute("data-lucide", "moon");
     label.textContent = "Dark Mode";
   }
@@ -185,42 +187,101 @@ function toggleDarkMode() {
 // =========================================================================
 // 3. DATE, TIMEFRAME & BUSINESS LOGIC HELPERS (LIVE SYSTEM DATE)
 // =========================================================================
-function getTodayISO() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
+function formatDateToLocalISO(dateObj) {
+  if (!(dateObj instanceof Date) || isNaN(dateObj.getTime())) return "";
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+  const d = String(dateObj.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
 }
 
+function getTodayISO() {
+  return formatDateToLocalISO(new Date());
+}
+
 function parseLocalDate(isoStr) {
-  if (!isoStr || typeof isoStr !== "string") return null;
-  const clean = isoStr.split("T")[0].trim();
-  const parts = clean.split("-");
+  if (!isoStr) return null;
+  if (isoStr instanceof Date && !isNaN(isoStr.getTime())) {
+    return new Date(isoStr.getFullYear(), isoStr.getMonth(), isoStr.getDate());
+  }
+  const clean = String(isoStr).split("T")[0].trim();
+  const parts = clean.split(/[-/]/);
   if (parts.length !== 3) return null;
   const y = parseInt(parts[0], 10);
   const m = parseInt(parts[1], 10) - 1;
   const d = parseInt(parts[2], 10);
+  if (isNaN(y) || isNaN(m) || isNaN(d)) return null;
   const dt = new Date(y, m, d);
   return isNaN(dt.getTime()) ? null : dt;
 }
 
-function normalizeDateValue(val) {
+function normalizeDateValue(val, preferMDY = false) {
   if (val === null || val === undefined || val === "") return "";
+
+  // Handle real JS Date objects (from SheetJS cellDates: true)
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    return formatDateToLocalISO(val);
+  }
+
+  // Handle Excel numeric serial dates (e.g., 46339 -> 2026-11-13) safely in UTC
   if (typeof val === "number") {
-    const utcDays = Math.floor(val - 25569);
-    const dateObj = new Date(utcDays * 86400 * 1000);
+    const utcMs = Math.round((val - 25569) * 86400 * 1000);
+    const dateObj = new Date(utcMs);
     if (!isNaN(dateObj.getTime())) {
-      return dateObj.toISOString().split("T")[0];
+      const y = dateObj.getUTCFullYear();
+      const m = String(dateObj.getUTCMonth() + 1).padStart(2, "0");
+      const d = String(dateObj.getUTCDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
     }
   }
+
   const str = String(val).trim();
-  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
-    return str.split("T")[0];
+  if (!str) return "";
+
+  // 1. ISO timestamp with timezone (e.g., 2026-12-16T06:40:09Z) -> convert to local Malaysia date
+  if (/^\d{4}-\d{2}-\d{2}T/.test(str)) {
+    const parsedIso = new Date(str);
+    if (!isNaN(parsedIso.getTime())) {
+      return formatDateToLocalISO(parsedIso);
+    }
   }
+
+  // 2. Plain ISO date: YYYY-MM-DD or YYYY/MM/DD
+  const isoMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (isoMatch) {
+    const y = isoMatch[1];
+    const m = isoMatch[2].padStart(2, "0");
+    const d = isoMatch[3].padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
+  // 3. Slash/dash dates: support MM/DD/YYYY (Excel Modified) vs DD/MM/YYYY (Malaysian nJDate)
+  const slashMatch = str.match(/^(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})/);
+  if (slashMatch) {
+    const first = parseInt(slashMatch[1], 10);
+    const second = parseInt(slashMatch[2], 10);
+    const year = slashMatch[3];
+    let month, day;
+    if (first > 12) {
+      day = first;
+      month = second;
+    } else if (second > 12) {
+      month = first;
+      day = second;
+    } else if (preferMDY) {
+      month = first;
+      day = second;
+    } else {
+      day = first;
+      month = second;
+    }
+    return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  }
+
+  // 4. Fallback text date formatted in local time
   const parsed = new Date(str);
   if (!isNaN(parsed.getTime())) {
-    return parsed.toISOString().split("T")[0];
+    return formatDateToLocalISO(parsed);
   }
   return str;
 }
@@ -355,7 +416,7 @@ function escapeHtml(str) {
 }
 
 // =========================================================================
-// 4. TOAST NOTIFICATION HELPER
+// 4. TOAST & SYNC BADGE HELPERS
 // =========================================================================
 function showToast(message, type = "info") {
   const container = document.getElementById("toast-container");
@@ -381,18 +442,39 @@ function showToast(message, type = "info") {
   }, 4500);
 }
 
+function updateSyncBadge(text, isSynced = true) {
+  const badge = document.getElementById("sync-status-badge");
+  if (!badge) return;
+  const dotColor = isSynced ? "bg-emerald-500" : "bg-amber-500";
+  badge.innerHTML = `
+    <span class="w-2 h-2 rounded-full ${dotColor} animate-pulse shrink-0"></span>
+    <span class="truncate">${escapeHtml(text)}</span>
+  `;
+}
+
 // =========================================================================
-// 5. AUTOMATIC LIVE SYNC (TABLE2_DATA.JSON + EXCEL WORKBOOK FALLBACK)
+// 5. AUTOMATIC LIVE SYNC & TABLE2 PARSING (INCLUDING MODIFIED COLUMN)
 // =========================================================================
 function normalizeIncomingRows(rawRows) {
   const todayStr = getTodayISO();
   return rawRows.map((row, idx) => {
-    const normDate = normalizeDateValue(row.nJDate || row.JoiningDate || "");
-    const normCreated = normalizeDateValue(row.Created || row.CreatedDate || normDate || todayStr);
+    const rawCreated = row.Created || row.CreatedDate || "";
+    const normDate = normalizeDateValue(row.nJDate || row.JoiningDate || "", false);
+    const normCreated = normalizeDateValue(rawCreated || normDate || todayStr, false);
+    // Excel's Modified column uses US M/D/YYYY format when exported as text
+    const normModified = normalizeDateValue(row.Modified || row.modified || row.ModifiedDate || row.LastModified || "", true);
+
     let assetVal = row.nJAssetRequest ?? row.AssetRequest ?? "";
     if (Array.isArray(assetVal)) {
-      assetVal = assetVal.map(a => (typeof a === "object" && a !== null ? (a.Value || "") : String(a))).filter(Boolean).join(", ");
+      assetVal = assetVal
+        .map(a => (typeof a === "object" && a !== null ? (a.Value || "") : String(a)))
+        .filter(Boolean)
+        .join(", ");
     }
+
+    // Only count as modified when a real Created date exists and Modified is strictly after Created
+    const hasModifiedTimestamp = Boolean(rawCreated && normModified && normModified > normCreated);
+
     return {
       ID: Number(row.ID || row.Id || (idx + 1)),
       nJEID: String(row.nJEID || row.EmployeeID || ""),
@@ -401,25 +483,18 @@ function normalizeIncomingRows(rawRows) {
       nJCompanyList: String(row.nJCompanyList || row.Company || ""),
       nJDate: normDate,
       Created: normCreated,
+      Modified: normModified,
       nJAssetRequest: String(assetVal),
-      isModified: false
+      isModified: hasModifiedTimestamp,
+      isSimulated: Boolean(row.isSimulated)
     };
   });
 }
 
-function updateSyncBadge(labelText, isLive) {
-  const badge = document.getElementById("sync-status-badge");
-  if (!badge) return;
-  if (isLive) {
-    badge.className = "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-400/30";
-    badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> ${escapeHtml(labelText)}`;
-  } else {
-    badge.className = "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-500/20 text-indigo-200 border border-indigo-400/30";
-    badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-indigo-400"></span> ${escapeHtml(labelText)}`;
-  }
-}
-
 async function tryFetchTable2Json() {
+  if (window.location.protocol === "file:") {
+    return { ok: false, reason: "local_file" };
+  }
   try {
     const cacheBuster = `?t=${Date.now()}`;
     const response = await fetch(`./${DEFAULT_JSON_FILENAME}${cacheBuster}`, { cache: "no-store" });
@@ -447,7 +522,8 @@ async function tryFetchTable2Json() {
     saveCandidatesToStorage();
 
     const nowTime = new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    document.getElementById("kpi-file-label").textContent = `Power Automate Live Sync (${nowTime})`;
+    const labelEl = document.getElementById("kpi-file-label");
+    if (labelEl) labelEl.textContent = `Power Automate Live Sync (${nowTime})`;
     updateSyncBadge(`Auto-Synced • ${nowTime}`, true);
     renderAll();
     return { ok: true, count: parsed.length };
@@ -457,13 +533,16 @@ async function tryFetchTable2Json() {
 }
 
 async function tryFetchLocalExcel() {
+  if (window.location.protocol === "file:") {
+    return { ok: false, reason: "local_file" };
+  }
   try {
     const cacheBuster = `?t=${Date.now()}`;
     const response = await fetch(`./${encodeURIComponent(DEFAULT_EXCEL_FILENAME)}${cacheBuster}`, { cache: "no-store" });
     if (!response.ok) return { ok: false, reason: "missing" };
     const arrayBuffer = await response.arrayBuffer();
     const data = new Uint8Array(arrayBuffer);
-    const workbook = XLSX.read(data, { type: "array" });
+    const workbook = XLSX.read(data, { type: "array", cellDates: true });
     const firstSheetName = workbook.SheetNames[0];
     const worksheet = workbook.Sheets[firstSheetName];
     const jsonRows = XLSX.utils.sheet_to_json(worksheet, { defval: "" });
@@ -475,7 +554,8 @@ async function tryFetchLocalExcel() {
     saveCandidatesToStorage();
 
     const nowTime = new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    document.getElementById("kpi-file-label").textContent = `${DEFAULT_EXCEL_FILENAME} (${nowTime})`;
+    const labelEl = document.getElementById("kpi-file-label");
+    if (labelEl) labelEl.textContent = `${DEFAULT_EXCEL_FILENAME} (${nowTime})`;
     updateSyncBadge(`Excel Synced • ${nowTime}`, true);
     renderAll();
     return { ok: true, count: parsed.length };
@@ -484,7 +564,169 @@ async function tryFetchLocalExcel() {
   }
 }
 
+// Picks the first worksheet that looks like Table2, or the first non-empty one
+function parseWorkbookRows(arrayBuffer) {
+  const workbook = XLSX.read(new Uint8Array(arrayBuffer), { type: "array", cellDates: true });
+  let firstNonEmpty = [];
+  for (const sheetName of workbook.SheetNames) {
+    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { defval: "" });
+    if (rows.length === 0) continue;
+    if ("nJName" in rows[0] || "ID" in rows[0]) return rows;
+    if (firstNonEmpty.length === 0) firstNonEmpty = rows;
+  }
+  return firstNonEmpty;
+}
+
+// =========================================================================
+// 5B. CONNECTED EXCEL FILE (OneDrive-synced copy on this computer)
+// The browser remembers the picked file, so it is re-read without uploading.
+// The file is only read locally; nothing is sent anywhere.
+// =========================================================================
+const FILE_DB_NAME = "recruitment_dashboard_files";
+const FILE_DB_STORE = "handles";
+const FILE_DB_KEY = "connected_excel";
+
+let connectedFileHandle = null;
+let connectedFileLastModified = null;
+let connectedFileNeedsPermission = false;
+
+function withFileStore(mode, action) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open(FILE_DB_NAME, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore(FILE_DB_STORE);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction(FILE_DB_STORE, mode);
+      const request = action(tx.objectStore(FILE_DB_STORE));
+      tx.oncomplete = () => { db.close(); resolve(request.result); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    };
+  });
+}
+
+function updateConnectButton() {
+  const label = document.getElementById("connect-file-label");
+  if (!label) return;
+  if (!connectedFileHandle) label.textContent = "Connect OneDrive Excel";
+  else if (connectedFileNeedsPermission) label.textContent = "Reconnect Excel File";
+  else label.textContent = "Change Connected File";
+}
+
+async function restoreConnectedFile() {
+  try {
+    connectedFileHandle = (await withFileStore("readonly", store => store.get(FILE_DB_KEY))) || null;
+  } catch (err) {
+    console.warn("Could not restore the connected Excel file:", err);
+  }
+  updateConnectButton();
+}
+
+async function disconnectExcelFile() {
+  connectedFileHandle = null;
+  connectedFileLastModified = null;
+  connectedFileNeedsPermission = false;
+  updateConnectButton();
+  try {
+    await withFileStore("readwrite", store => store.delete(FILE_DB_KEY));
+  } catch (err) {
+    console.warn("Could not forget the connected Excel file:", err);
+  }
+}
+
+async function connectExcelFile() {
+  if (!window.showOpenFilePicker) {
+    showToast("This browser cannot stay connected to a file. Please use Chrome or Edge on a computer.", "warning");
+    return;
+  }
+  try {
+    if (connectedFileHandle && connectedFileNeedsPermission) {
+      const permission = await connectedFileHandle.requestPermission({ mode: "read" });
+      if (permission !== "granted") return;
+    } else {
+      const [handle] = await window.showOpenFilePicker({
+        types: [{
+          description: "Excel workbook",
+          accept: { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"] }
+        }]
+      });
+      connectedFileHandle = handle;
+      try {
+        await withFileStore("readwrite", store => store.put(handle, FILE_DB_KEY));
+      } catch (err) {
+        console.warn("Could not remember the connected Excel file:", err);
+      }
+    }
+    connectedFileLastModified = null;
+    await autoSyncDashboardData(false);
+  } catch (err) {
+    if (err.name === "AbortError") return; // picker was closed
+    console.error("Could not connect Excel file:", err);
+    showToast("Could not connect to that Excel file.", "danger");
+  }
+}
+
+async function trySyncConnectedFile(force) {
+  const handle = connectedFileHandle;
+  try {
+    const permission = await handle.queryPermission({ mode: "read" });
+    connectedFileNeedsPermission = permission !== "granted";
+    updateConnectButton();
+    if (connectedFileNeedsPermission) return { ok: false, reason: "permission" };
+
+    const file = await handle.getFile();
+    const nowTime = new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    if (!force && file.lastModified === connectedFileLastModified) {
+      updateSyncBadge(`Excel Checked • ${nowTime}`, true);
+      return { ok: true, count: candidates.length };
+    }
+
+    const rows = parseWorkbookRows(await file.arrayBuffer());
+    if (rows.length === 0) return { ok: false, reason: "empty" };
+    if (!("nJName" in rows[0])) return { ok: false, reason: "columns" };
+    if (handle !== connectedFileHandle) return { ok: false, reason: "changed" };
+
+    const localSimulations = candidates.filter(c => c.isSimulated === true);
+    candidates = [...localSimulations, ...normalizeIncomingRows(rows)];
+    connectedFileLastModified = file.lastModified;
+    saveCandidatesToStorage();
+
+    const labelEl = document.getElementById("kpi-file-label");
+    if (labelEl) labelEl.textContent = `${file.name} (${nowTime})`;
+    updateSyncBadge(`Excel Synced • ${nowTime}`, true);
+    renderAll();
+    return { ok: true, count: rows.length };
+  } catch (err) {
+    // Usually temporary, e.g. OneDrive or Excel is writing the file. Retried on the next sync.
+    console.warn("Could not read the connected Excel file:", err);
+    return { ok: false, reason: err.name === "NotFoundError" ? "missing" : "error" };
+  }
+}
+
+const CONNECTED_FILE_PROBLEMS = {
+  permission: ["Click Reconnect", "Click 'Reconnect Excel File' to let the dashboard read your Excel file again."],
+  empty: ["Excel file is empty", "The connected Excel file has no rows."],
+  columns: ["Wrong Excel file", "The connected Excel file has no nJName column. Please choose the Recruitment Center file."],
+  missing: ["Excel file not found", "The connected Excel file was moved or deleted. Please connect it again."],
+  error: ["Excel read failed, retrying", "Could not read the Excel file right now. The dashboard will try again in 30 seconds."]
+};
+
 async function autoSyncDashboardData(silent = true) {
+  if (connectedFileHandle) {
+    const result = await trySyncConnectedFile(!silent);
+    if (result.ok) {
+      if (!silent) showToast(`Synced ${result.count} records from your Excel file!`, "success");
+      return true;
+    }
+    const problem = CONNECTED_FILE_PROBLEMS[result.reason];
+    if (problem) {
+      updateSyncBadge(problem[0], false);
+      if (result.reason === "missing" || result.reason === "columns") await disconnectExcelFile();
+      if (!silent) showToast(problem[1], "warning");
+    }
+    return false;
+  }
+
   const jsonResult = await tryFetchTable2Json();
   if (jsonResult.ok) {
     if (!silent) showToast(`Synced ${jsonResult.count} live records from Power Automate!`, "success");
@@ -499,14 +741,15 @@ async function autoSyncDashboardData(silent = true) {
 
   const labelEl = document.getElementById("kpi-file-label");
   if (labelEl && labelEl.textContent === "Auto-Syncing...") {
-    labelEl.textContent = "Awaiting First Flow Sync / Excel Upload";
+    labelEl.textContent = "Awaiting Excel Upload / Sync";
+    updateSyncBadge("No Excel file connected", false);
   }
 
   if (!silent) {
     if (jsonResult.reason === "empty") {
-      showToast("table2_data.json is currently empty (0 rows). Trigger a Power Automate run or use 'Upload Excel (.xlsx)'.", "warning");
+      showToast("table2_data.json is currently empty (0 rows). Click 'Connect OneDrive Excel' to choose your file.", "warning");
     } else {
-      showToast("No live table2_data.json or local Excel found yet. Trigger Power Automate or click 'Upload Excel (.xlsx)'.", "info");
+      showToast("No Excel file connected yet. Click 'Connect OneDrive Excel' to choose your file.", "info");
     }
   }
   return false;
@@ -520,19 +763,42 @@ function startAutomaticSyncLoop() {
 }
 
 // =========================================================================
-// 6. KPI DRILL-DOWN & DATA HEALTH GUARDRAILS
+// 6. KPI DRILL-DOWN, ALERT TABS & DATA HEALTH GUARDRAILS
 // =========================================================================
 function updateKpiBoxHighlights() {
   document.querySelectorAll(".kpi-drill-box").forEach(box => {
     if (box.id === activeKpiId) {
-      box.classList.add("ring-2", "ring-indigo-600", "shadow-sm");
+      box.classList.add("ring-2", "ring-indigo-600", "shadow-md");
     } else {
-      box.classList.remove("ring-2", "ring-indigo-600", "shadow-sm");
+      box.classList.remove("ring-2", "ring-indigo-600", "shadow-md");
     }
   });
 }
 
-function applyKpiDrilldown(boxId, timeframe, status, asset, specialMode) {
+function setAlertTab(tab) {
+  currentAlertTab = tab;
+  document.querySelectorAll(".alert-tab").forEach(btn => {
+    const isActive = btn.getAttribute("data-tab") === tab;
+    btn.className = isActive
+      ? "alert-tab px-3 py-1.5 rounded-xl text-xs font-semibold bg-white text-slate-900 transition cursor-pointer whitespace-nowrap"
+      : "alert-tab px-3 py-1.5 rounded-xl text-xs font-medium bg-white/10 text-indigo-100 hover:bg-white/20 transition cursor-pointer whitespace-nowrap";
+  });
+  renderAlerts();
+}
+
+function clearAlerts() {
+  modificationAlerts = [];
+  candidates.forEach(c => {
+    c.isModified = false;
+    c.Modified = "";
+  });
+  saveModAlertsToStorage();
+  saveCandidatesToStorage();
+  renderAll();
+  showToast("Cleared modification alerts from feed.", "info");
+}
+
+function applyKpiDrilldown(boxId, timeframe, asset, status) {
   if (activeKpiId === boxId) {
     resetAllFilters();
     return;
@@ -540,14 +806,22 @@ function applyKpiDrilldown(boxId, timeframe, status, asset, specialMode) {
 
   activeKpiId = boxId;
   filterMissingOnly = false;
-  document.getElementById("search-input").value = "";
-  document.getElementById("timeframe-filter").value = timeframe || "ALL";
-  document.getElementById("status-filter").value = status || "ALL";
-  document.getElementById("asset-filter").value = asset || "ALL";
+  const searchEl = document.getElementById("search-input");
+  const tfEl = document.getElementById("timeframe-filter");
+  const assetEl = document.getElementById("asset-filter");
+  const statusEl = document.getElementById("status-filter");
 
-  if (specialMode === "MODIFIED") {
+  if (searchEl) searchEl.value = "";
+  if (tfEl) tfEl.value = timeframe || "ALL";
+  if (assetEl) assetEl.value = asset || "ALL";
+  if (statusEl) statusEl.value = status || "ALL";
+
+  if (status === "MODIFIED") {
     setAlertTab("MODIFIED");
-    showToast("Filtered Alert Feed to Data Modified Alerts.", "info");
+  } else if (status === "LATE" || status === "THUFRI") {
+    setAlertTab("ENTRY");
+  } else {
+    setAlertTab("ALL");
   }
 
   updateKpiBoxHighlights();
@@ -557,10 +831,17 @@ function applyKpiDrilldown(boxId, timeframe, status, asset, specialMode) {
 function resetAllFilters() {
   activeKpiId = null;
   filterMissingOnly = false;
-  document.getElementById("search-input").value = "";
-  document.getElementById("timeframe-filter").value = "ALL";
-  document.getElementById("asset-filter").value = "ALL";
-  document.getElementById("status-filter").value = "ALL";
+  const searchEl = document.getElementById("search-input");
+  const tfEl = document.getElementById("timeframe-filter");
+  const assetEl = document.getElementById("asset-filter");
+  const statusEl = document.getElementById("status-filter");
+
+  if (searchEl) searchEl.value = "";
+  if (tfEl) tfEl.value = "ALL";
+  if (assetEl) assetEl.value = "ALL";
+  if (statusEl) statusEl.value = "ALL";
+
+  setAlertTab("ALL");
   updateKpiBoxHighlights();
   renderTable();
 }
@@ -569,6 +850,16 @@ function filterMissingData() {
   activeKpiId = null;
   filterMissingOnly = !filterMissingOnly;
   updateKpiBoxHighlights();
+  renderTable();
+}
+
+function handleSort(column) {
+  if (sortColumn === column) {
+    sortDirection = sortDirection === "asc" ? "desc" : "asc";
+  } else {
+    sortColumn = column;
+    sortDirection = "asc";
+  }
   renderTable();
 }
 
@@ -643,14 +934,56 @@ function dismissSingleAlert(alertId) {
 }
 
 // =========================================================================
-// 7. RENDER KPIS, SPOTLIGHT RADAR, CHARTS, TABLE & ALERT FEED
+// 7. RENDER KPIS, RADAR, CHARTS, TABLE & POWER AUTOMATE ALERT FEED
 // =========================================================================
+function getAllModifiedAlertItems() {
+  const manualIds = new Set(modificationAlerts.map(m => Number(m.recordId)));
+  const items = modificationAlerts.map(m => ({
+    ...m,
+    category: "MODIFIED",
+    modDate: m.modifiedDate || (m.timestamp ? m.timestamp.split(" ")[0] : getTodayISO()),
+    sortDate: m.modifiedDate || (m.timestamp ? m.timestamp.split(" ")[0] : getTodayISO())
+  }));
+
+  // Read any row in Table2 where the Modified column indicates a modification
+  candidates.forEach(row => {
+    const autoId = `SYNC-MOD-${row.ID}`;
+    if (dismissedAlertIds.includes(autoId)) return;
+    if (row.isModified && !manualIds.has(Number(row.ID))) {
+      const mDate = row.Modified || row.Created || getTodayISO();
+      items.push({
+        id: autoId,
+        type: "MODIFIED",
+        category: "MODIFIED",
+        modifiedDate: mDate,
+        modDate: mDate,
+        sortDate: mDate,
+        timestamp: `${mDate} (Table2 Modified)`,
+        recordId: row.ID,
+        candidateName: row.nJName,
+        modifiedBy: "Teams Flow Bot",
+        changes: [
+          {
+            field: "Modified Record Snapshot",
+            before: `Created: ${row.Created || "-"}`,
+            after: `ID: ${row.nJEID || "-"} | Join: ${row.nJDate || "-"} | Assets: ${row.nJAssetRequest || "None"}`
+          }
+        ]
+      });
+    }
+  });
+
+  return items;
+}
+
 function renderKPIs() {
+  updatePeriodLabels();
   let lateWeek = 0, lateMonth = 0;
   let thuFriWeek = 0, thuFriMonth = 0;
   let modifiedWeek = 0, modifiedMonth = 0;
   let laptopWeek = 0, laptopMonth = 0;
   let desktopWeek = 0, desktopMonth = 0;
+  let onTimeTotal = 0, thuFriTotal = 0, lateTotal = 0;
 
   candidates.forEach(row => {
     const { isLate, isThuFri } = evaluateEntryStatus(row);
@@ -659,11 +992,15 @@ function renderKPIs() {
     const inMonth = isInThisMonth(activityDate);
 
     if (isLate) {
+      lateTotal++;
       if (inWeek) lateWeek++;
       if (inMonth) lateMonth++;
     } else if (isThuFri) {
+      thuFriTotal++;
       if (inWeek) thuFriWeek++;
       if (inMonth) thuFriMonth++;
+    } else {
+      onTimeTotal++;
     }
 
     if (hasAsset(row, "laptop")) {
@@ -677,10 +1014,10 @@ function renderKPIs() {
     }
   });
 
-  modificationAlerts.forEach(alert => {
-    const modDate = alert.modifiedDate || (alert.timestamp ? alert.timestamp.split(" ")[0] : getTodayISO());
-    if (isInThisWeek(modDate)) modifiedWeek++;
-    if (isInThisMonth(modDate)) modifiedMonth++;
+  const allModAlerts = getAllModifiedAlertItems();
+  allModAlerts.forEach(alert => {
+    if (isInThisWeek(alert.modDate)) modifiedWeek++;
+    if (isInThisMonth(alert.modDate)) modifiedMonth++;
   });
 
   document.getElementById("kpi-late-week").textContent = lateWeek;
@@ -698,350 +1035,200 @@ function renderKPIs() {
   document.getElementById("kpi-desktop-week").textContent = desktopWeek;
   document.getElementById("kpi-desktop-month").textContent = desktopMonth;
 
-  const totalCount = candidates.length;
-  const lateTotal = candidates.filter(r => evaluateEntryStatus(r).isLate).length;
-  const thuFriTotal = candidates.filter(r => evaluateEntryStatus(r).isThuFri).length;
-  const onTimeTotal = Math.max(0, totalCount - lateTotal - thuFriTotal);
-  const onTimePct = totalCount > 0 ? Math.round((onTimeTotal / totalCount) * 100) : 100;
-
-  document.getElementById("strip-total-records").textContent = totalCount;
+  document.getElementById("strip-total-records").textContent = candidates.length;
   document.getElementById("strip-combined-week").textContent = lateWeek + thuFriWeek;
   document.getElementById("strip-combined-month").textContent = lateMonth + thuFriMonth;
-  document.getElementById("strip-modified-count").textContent = modificationAlerts.length;
+  document.getElementById("strip-modified-count").textContent = allModAlerts.length;
 
-  const rateEl = document.getElementById("strip-ontime-rate");
-  if (rateEl) rateEl.textContent = `${onTimePct}%`;
+  // Update SLA Compliance Hero Card
+  const total = candidates.length;
+  const onTimePct = total > 0 ? Math.round((onTimeTotal / total) * 100) : 0;
+  const thuFriPct = total > 0 ? Math.round((thuFriTotal / total) * 100) : 0;
+  const latePct = total > 0 ? Math.max(0, 100 - onTimePct - thuFriPct) : 0;
 
-  const barOnTime = document.getElementById("sla-bar-ontime");
-  const barThuFri = document.getElementById("sla-bar-thufri");
+  const pctEl = document.getElementById("sla-ontime-pct");
+  if (pctEl) pctEl.textContent = `${onTimePct}%`;
+  const ontimeCountEl = document.getElementById("sla-count-ontime");
+  if (ontimeCountEl) ontimeCountEl.textContent = onTimeTotal;
+  const thufriCountEl = document.getElementById("sla-count-thufri");
+  if (thufriCountEl) thufriCountEl.textContent = thuFriTotal;
+  const lateCountEl = document.getElementById("sla-count-late");
+  if (lateCountEl) lateCountEl.textContent = lateTotal;
+
+  const barOntime = document.getElementById("sla-bar-ontime");
+  const barThufri = document.getElementById("sla-bar-thufri");
   const barLate = document.getElementById("sla-bar-late");
-  if (barOnTime && barThuFri && barLate) {
-    if (totalCount === 0) {
-      barOnTime.style.width = "100%";
-      barThuFri.style.width = "0%";
-      barLate.style.width = "0%";
-    } else {
-      barOnTime.style.width = `${(onTimeTotal / totalCount) * 100}%`;
-      barThuFri.style.width = `${(thuFriTotal / totalCount) * 100}%`;
-      barLate.style.width = `${(lateTotal / totalCount) * 100}%`;
-    }
-  }
-
-  const countOnTimeEl = document.getElementById("sla-count-ontime");
-  const countThuFriEl = document.getElementById("sla-count-thufri");
-  const countLateEl = document.getElementById("sla-count-late");
-  if (countOnTimeEl) countOnTimeEl.textContent = onTimeTotal;
-  if (countThuFriEl) countThuFriEl.textContent = thuFriTotal;
-  if (countLateEl) countLateEl.textContent = lateTotal;
+  if (barOntime) barOntime.style.width = `${total > 0 ? onTimePct : 100}%`;
+  if (barThufri) barThufri.style.width = `${thuFriPct}%`;
+  if (barLate) barLate.style.width = `${latePct}%`;
 }
 
-function renderUpcomingSpotlight() {
-  const rowEl = document.getElementById("upcoming-cards-row");
-  const pillEl = document.getElementById("upcoming-count-pill");
-  if (!rowEl || !pillEl) return;
+function renderOnboardingRadar() {
+  const container = document.getElementById("onboarding-radar-list");
+  const countBadge = document.getElementById("radar-upcoming-count");
+  if (!container) return;
 
   const todayDt = parseLocalDate(getTodayISO());
   const msPerDay = 86400000;
 
   const upcoming = candidates
-    .map(c => {
-      const jDt = parseLocalDate(c.nJDate);
-      if (!jDt || !todayDt) return null;
-      const diffDays = Math.round((jDt.getTime() - todayDt.getTime()) / msPerDay);
+    .map(row => {
+      const joinDt = parseLocalDate(row.nJDate);
+      if (!joinDt) return null;
+      const diffDays = Math.round((joinDt.getTime() - todayDt.getTime()) / msPerDay);
       if (diffDays < 0 || diffDays > 14) return null;
-      return { ...c, diffDays };
+      return { row, diffDays };
     })
     .filter(Boolean)
     .sort((a, b) => a.diffDays - b.diffDays);
 
-  pillEl.textContent = `${upcoming.length} Upcoming`;
+  if (countBadge) countBadge.textContent = `${upcoming.length} Upcoming`;
 
   if (upcoming.length === 0) {
-    rowEl.innerHTML = `
-      <div class="col-span-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-xs text-indigo-200">
+    container.innerHTML = `
+      <div class="col-span-full py-5 px-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-200 dark:border-slate-700 text-center text-xs text-slate-500 dark:text-slate-400">
         No candidates scheduled to join within the next 14 days.
       </div>
     `;
     return;
   }
 
-  rowEl.innerHTML = upcoming.slice(0, 4).map(c => {
-    const { isLate } = evaluateEntryStatus(c);
-    const dayTag = c.diffDays === 0
-      ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500 text-white">JOINING TODAY</span>`
-      : c.diffDays <= 3
-        ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-400 text-slate-950">IN ${c.diffDays}D</span>`
-        : `<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-400/20 text-emerald-300 border border-emerald-400/30">IN ${c.diffDays}D</span>`;
+  container.innerHTML = upcoming.slice(0, 8).map(({ row, diffDays }) => {
+    const { isLate } = evaluateEntryStatus(row);
+    const pillClass = diffDays === 0
+      ? "bg-rose-600 text-white"
+      : diffDays <= 2
+      ? "bg-amber-500 text-white"
+      : "bg-indigo-600 text-white";
+    const pillText = diffDays === 0 ? "JOINING TODAY" : `IN ${diffDays}D`;
 
     return `
-      <button type="button" onclick="openCandidateDrawer(${Number(c.ID)})" class="text-left bg-white/10 hover:bg-white/15 border border-white/15 rounded-xl p-3.5 transition cursor-pointer flex flex-col justify-between gap-2 group">
+      <button type="button" onclick="openCandidateDrawer(${Number(row.ID)})" class="text-left p-3.5 rounded-2xl bg-slate-50/90 dark:bg-slate-800/75 hover:bg-indigo-50/70 dark:hover:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 hover:border-indigo-300 dark:hover:border-indigo-600 transition flex flex-col justify-between gap-2 cursor-pointer group">
         <div class="flex items-center justify-between gap-2">
-          <span class="text-[11px] font-mono text-indigo-300">${escapeHtml(c.nJEID || "#" + c.ID)}</span>
-          ${dayTag}
+          <span class="text-[11px] font-mono-code font-bold text-indigo-600 dark:text-indigo-400">${escapeHtml(row.nJEID || "#" + row.ID)}</span>
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide ${pillClass}">${pillText}</span>
         </div>
         <div>
-          <p class="text-xs sm:text-sm font-bold text-white truncate group-hover:text-indigo-200 transition">${escapeHtml(c.nJName)}</p>
-          <p class="text-[11px] text-indigo-200/80 mt-0.5">Join: <strong class="text-white">${escapeHtml(c.nJDate)}</strong> ${isLate ? "• 🚨 Late" : ""}</p>
+          <p class="text-xs font-bold text-slate-900 dark:text-white line-clamp-1 group-hover:text-indigo-700 dark:group-hover:text-indigo-300">${escapeHtml(row.nJName)}</p>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Join: <strong class="text-slate-700 dark:text-slate-200">${escapeHtml(row.nJDate)}</strong>${isLate ? ' • <span class="text-rose-600 dark:text-rose-400 font-semibold">Late</span>' : ''}</p>
         </div>
-        <div class="text-[11px] text-indigo-200/90 truncate pt-1.5 border-t border-white/10">
-          ${escapeHtml(c.nJAssetRequest || "No assets requested")}
+        <div class="pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70 text-[11px] text-slate-600 dark:text-slate-300 truncate">
+          ${escapeHtml(row.nJAssetRequest || "No assets requested")}
         </div>
       </button>
     `;
   }).join("");
 }
 
-function openCandidateDrawer(id) {
-  const record = candidates.find(c => Number(c.ID) === Number(id));
-  if (!record) return;
-
-  const drawer = document.getElementById("candidate-drawer");
-  const avatarEl = document.getElementById("drawer-avatar");
-  const idBadgeEl = document.getElementById("drawer-id-badge");
-  const nameEl = document.getElementById("drawer-name");
-  const eidEl = document.getElementById("drawer-eid");
-  const bodyEl = document.getElementById("drawer-body");
-  const editBtn = document.getElementById("drawer-edit-btn");
-
-  if (!drawer || !bodyEl) return;
-
-  avatarEl.textContent = getInitials(record.nJName);
-  idBadgeEl.textContent = `SharePoint #${record.ID}`;
-  nameEl.textContent = record.nJName || "Unnamed Candidate";
-  eidEl.textContent = `Employee ID: ${record.nJEID || "Not Assigned"}`;
-
-  const { isLate, isThuFri, dayName } = evaluateEntryStatus(record);
-  const joinDt = parseLocalDate(record.nJDate);
-  const createdDt = parseLocalDate(record.Created);
-  let leadTimeSummary = "Unknown";
-  if (joinDt && createdDt) {
-    const diff = Math.round((joinDt.getTime() - createdDt.getTime()) / 86400000);
-    if (diff < 0) leadTimeSummary = `${Math.abs(diff)} day(s) AFTER joining date (Late)`;
-    else if (diff === 0) leadTimeSummary = "Same day as joining date (Late)";
-    else leadTimeSummary = `${diff} day(s) before joining date`;
-  }
-
-  const recordMods = modificationAlerts.filter(m => Number(m.recordId) === Number(record.ID));
-  const modHistoryHtml = recordMods.length > 0
-    ? recordMods.map(m => `
-        <div class="bg-violet-50/70 dark:bg-violet-950/40 border border-violet-200 dark:border-violet-800/60 rounded-xl p-3 text-xs space-y-1.5">
-          <div class="flex items-center justify-between text-[11px] text-violet-700 dark:text-violet-300 font-semibold">
-            <span>Modified by ${escapeHtml(m.modifiedBy)}</span>
-            <span>${escapeHtml(m.timestamp)}</span>
-          </div>
-          ${(m.changes || []).map(ch => `
-            <div class="bg-white dark:bg-slate-800 rounded-lg p-2 border border-violet-100 dark:border-slate-700">
-              <span class="font-bold text-slate-700 dark:text-slate-200">${escapeHtml(ch.field)}:</span>
-              <span class="text-rose-600 dark:text-rose-400 line-through">${escapeHtml(ch.before || "(empty)")}</span>
-              <span class="text-slate-400 mx-1">&rarr;</span>
-              <span class="text-emerald-700 dark:text-emerald-400 font-semibold">${escapeHtml(ch.after || "(empty)")}</span>
-            </div>
-          `).join("")}
-        </div>
-      `).join("")
-    : `<p class="text-xs text-slate-400 dark:text-slate-500 italic">No critical field modifications logged for this record.</p>`;
-
-  bodyEl.innerHTML = `
-    <div class="grid grid-cols-2 gap-3">
-      <div class="bg-slate-50 dark:bg-slate-800/70 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-700/70">
-        <span class="text-[11px] font-semibold uppercase text-slate-400 block">Joining Date (nJDate)</span>
-        <span class="text-sm font-bold text-slate-900 dark:text-white mt-0.5 block">${escapeHtml(record.nJDate || "Missing")}</span>
-        <div class="mt-1">${getOnboardingSlaBadge(record.nJDate)}</div>
-      </div>
-      <div class="bg-slate-50 dark:bg-slate-800/70 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-700/70">
-        <span class="text-[11px] font-semibold uppercase text-slate-400 block">Keyed In (Created)</span>
-        <span class="text-sm font-bold text-slate-900 dark:text-white mt-0.5 block">${escapeHtml(record.Created || "-")}</span>
-        <span class="text-[11px] text-slate-500 dark:text-slate-400 mt-1 block">${escapeHtml(dayName)}</span>
-      </div>
-    </div>
-
-    <div class="bg-slate-50 dark:bg-slate-800/70 p-4 rounded-xl border border-slate-200/80 dark:border-slate-700/70 space-y-2">
-      <div class="flex items-center justify-between">
-        <span class="text-xs font-bold text-slate-700 dark:text-slate-200">Power Automate Evaluation</span>
-        ${isLate
-          ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 dark:bg-rose-950/80 text-rose-700 dark:text-rose-300">🚨 Late Entry</span>`
-          : isThuFri
-            ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300">📅 ${escapeHtml(dayName)} Entry</span>`
-            : `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300">✅ On Time</span>`
-        }
-      </div>
-      <p class="text-xs text-slate-600 dark:text-slate-300">Lead Time: <strong class="text-slate-800 dark:text-white">${escapeHtml(leadTimeSummary)}</strong></p>
-    </div>
-
-    <div class="space-y-2">
-      <span class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">IT Asset &amp; Account Provisioning</span>
-      <div class="p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-700/70 bg-white dark:bg-slate-800/70">
-        ${formatAssetPills(record.nJAssetRequest)}
-      </div>
-    </div>
-
-    ${(record.nJPosition || record.nJCompanyList) ? `
-      <div class="grid grid-cols-2 gap-3 text-xs">
-        <div class="bg-slate-50 dark:bg-slate-800/70 p-3 rounded-xl border border-slate-200/80 dark:border-slate-700/70">
-          <span class="text-slate-400 block text-[11px]">Position</span>
-          <span class="font-semibold text-slate-800 dark:text-slate-100">${escapeHtml(record.nJPosition || "-")}</span>
-        </div>
-        <div class="bg-slate-50 dark:bg-slate-800/70 p-3 rounded-xl border border-slate-200/80 dark:border-slate-700/70">
-          <span class="text-slate-400 block text-[11px]">Company</span>
-          <span class="font-semibold text-slate-800 dark:text-slate-100">${escapeHtml(record.nJCompanyList || "-")}</span>
-        </div>
-      </div>
-    ` : ""}
-
-    <div class="space-y-2">
-      <span class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">Modification Audit Trail</span>
-      ${modHistoryHtml}
-    </div>
-  `;
-
-  editBtn.onclick = () => {
-    closeCandidateDrawer();
-    openEditModal(record.ID);
-  };
-
-  drawer.classList.remove("hidden");
-  drawer.classList.add("flex");
-  if (window.lucide) window.lucide.createIcons();
-}
-
-function closeCandidateDrawer() {
-  const drawer = document.getElementById("candidate-drawer");
-  if (!drawer) return;
-  drawer.classList.add("hidden");
-  drawer.classList.remove("flex");
-}
-
 function toggleAnalyticsSection() {
-  analyticsVisible = !analyticsVisible;
   const sec = document.getElementById("analytics-section");
   const lbl = document.getElementById("analytics-toggle-label");
-  if (sec) sec.classList.toggle("hidden", !analyticsVisible);
-  if (lbl) lbl.textContent = analyticsVisible ? "Hide Charts" : "Show Charts";
-  if (analyticsVisible) renderCharts();
+  if (!sec || !lbl) return;
+  analyticsVisible = !analyticsVisible;
+  if (analyticsVisible) {
+    sec.classList.remove("hidden");
+    lbl.textContent = "Hide Charts";
+    renderCharts();
+  } else {
+    sec.classList.add("hidden");
+    lbl.textContent = "Show Charts";
+  }
 }
 
 function renderCharts() {
   if (typeof Chart === "undefined") return;
-  const trendCanvas = document.getElementById("weekly-trend-chart");
-  const assetCanvas = document.getElementById("asset-breakdown-chart");
-  if (!trendCanvas || !assetCanvas) return;
+  try {
+    const trendCanvas = document.getElementById("weekly-trend-chart");
+    const assetCanvas = document.getElementById("asset-breakdown-chart");
+    if (!trendCanvas || !assetCanvas) return;
 
-  const isDark = isDarkModeActive();
-  const tickColor = isDark ? "#94a3b8" : "#64748b";
-  const gridColor = isDark ? "rgba(148, 163, 184, 0.12)" : "rgba(15, 23, 42, 0.06)";
-  const legendColor = isDark ? "#cbd5e1" : "#334155";
+    const isDark = isDarkModeActive();
+    const tickColor = isDark ? "#94a3b8" : "#64748b";
+    const gridColor = isDark ? "rgba(148, 163, 184, 0.12)" : "rgba(15, 23, 42, 0.06)";
+    const legendColor = isDark ? "#cbd5e1" : "#334155";
 
-  const { monday } = getCurrentWeekBounds();
-  const weeks = [];
-  for (let i = 7; i >= 0; i--) {
-    const start = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() - i * 7);
-    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
-    const label = start.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-    weeks.push({ label, start, end, onTime: 0, thuFri: 0, late: 0 });
-  }
+    const { monday } = getCurrentWeekBounds();
+    const weeks = [];
+    for (let i = 7; i >= 0; i--) {
+      const start = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() - i * 7);
+      const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+      const label = start.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+      weeks.push({ label, start, end, onTime: 0, thuFri: 0, late: 0 });
+    }
 
-  let laptopCount = 0;
-  let desktopCount = 0;
-
-  candidates.forEach(row => {
-    const { isLate, isThuFri } = evaluateEntryStatus(row);
-    const actDate = parseLocalDate(row.Created || row.nJDate);
-
-    if (actDate) {
+    candidates.forEach(row => {
+      const created = parseLocalDate(row.Created || row.nJDate);
+      if (!created) return;
+      const { isLate, isThuFri } = evaluateEntryStatus(row);
       for (const wk of weeks) {
-        if (actDate >= wk.start && actDate <= wk.end) {
+        if (created >= wk.start && created <= wk.end) {
           if (isLate) wk.late++;
           else if (isThuFri) wk.thuFri++;
           else wk.onTime++;
           break;
         }
       }
-    }
+    });
 
-    if (hasAsset(row, "laptop")) laptopCount++;
-    if (hasAsset(row, "desktop")) desktopCount++;
-  });
-
-  if (weeklyTrendChart) weeklyTrendChart.destroy();
-  weeklyTrendChart = new Chart(trendCanvas.getContext("2d"), {
-    type: "bar",
-    data: {
-      labels: weeks.map(w => w.label),
-      datasets: [
-        {
-          label: "On Time",
-          data: weeks.map(w => w.onTime),
-          backgroundColor: "#10b981",
-          borderRadius: 4
-        },
-        {
-          label: "Thu / Fri Entry",
-          data: weeks.map(w => w.thuFri),
-          backgroundColor: "#f59e0b",
-          borderRadius: 4
-        },
-        {
-          label: "Late Entry",
-          data: weeks.map(w => w.late),
-          backgroundColor: "#f43f5e",
-          borderRadius: 4
-        }
-      ]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: {
-        legend: {
-          position: "bottom",
-          labels: { color: legendColor, boxWidth: 12, font: { size: 11, family: "Inter" } }
-        }
+    if (weeklyTrendChart) weeklyTrendChart.destroy();
+    weeklyTrendChart = new Chart(trendCanvas.getContext("2d"), {
+      type: "bar",
+      data: {
+        labels: weeks.map(w => w.label),
+        datasets: [
+          { label: "On Time", data: weeks.map(w => w.onTime), backgroundColor: "#10b981", borderRadius: 4 },
+          { label: "Thu / Fri Entry", data: weeks.map(w => w.thuFri), backgroundColor: "#f59e0b", borderRadius: 4 },
+          { label: "Late Entry", data: weeks.map(w => w.late), backgroundColor: "#f43f5e", borderRadius: 4 }
+        ]
       },
-      scales: {
-        x: { stacked: true, grid: { display: false }, ticks: { color: tickColor, font: { size: 11 } } },
-        y: { stacked: true, beginAtZero: true, grid: { color: gridColor }, ticks: { color: tickColor, stepSize: 1, font: { size: 11 } } }
-      }
-    }
-  });
-
-  if (assetBreakdownChart) assetBreakdownChart.destroy();
-  assetBreakdownChart = new Chart(assetCanvas.getContext("2d"), {
-    type: "bar",
-    data: {
-      labels: ["Laptop", "Desktop"],
-      datasets: [
-        {
-          label: "Requested Units",
-          data: [laptopCount, desktopCount],
-          backgroundColor: ["#10b981", "#6366f1"],
-          borderRadius: 8,
-          barThickness: 36
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { position: "bottom", labels: { color: legendColor, boxWidth: 12, font: { size: 11, family: "Plus Jakarta Sans" } } }
+        },
+        scales: {
+          x: { stacked: true, grid: { display: false }, ticks: { color: tickColor, font: { size: 11 } } },
+          y: { stacked: true, beginAtZero: true, grid: { color: gridColor }, ticks: { color: tickColor, stepSize: 1, font: { size: 11 } } }
         }
-      ]
-    },
-    options: {
-      indexAxis: "y",
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: {
-        legend: { display: false }
-      },
-      scales: {
-        x: { beginAtZero: true, grid: { color: gridColor }, ticks: { color: tickColor, stepSize: 1, font: { size: 11 } } },
-        y: { grid: { display: false }, ticks: { color: legendColor, font: { size: 12, weight: "600" } } }
       }
-    }
-  });
-}
+    });
 
-function handleSort(column) {
-  if (sortColumn === column) {
-    sortDirection = sortDirection === "asc" ? "desc" : "asc";
-  } else {
-    sortColumn = column;
-    sortDirection = "asc";
+    let laptopCount = 0, desktopCount = 0;
+    candidates.forEach(row => {
+      if (hasAsset(row, "laptop")) laptopCount++;
+      if (hasAsset(row, "desktop")) desktopCount++;
+    });
+
+    if (assetBreakdownChart) assetBreakdownChart.destroy();
+    assetBreakdownChart = new Chart(assetCanvas.getContext("2d"), {
+      type: "bar",
+      data: {
+        labels: ["Laptop", "Desktop"],
+        datasets: [
+          {
+            label: "Total Requests",
+            data: [laptopCount, desktopCount],
+            backgroundColor: ["#10b981", "#0ea5e9"],
+            borderRadius: 8,
+            barThickness: 32
+          }
+        ]
+      },
+      options: {
+        indexAxis: "y",
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { beginAtZero: true, grid: { color: gridColor }, ticks: { color: tickColor, stepSize: 1, font: { size: 11 } } },
+          y: { grid: { display: false }, ticks: { color: legendColor, font: { size: 12, weight: "600" } } }
+        }
+      }
+    });
+  } catch (err) {
+    console.warn("Chart rendering skipped:", err);
   }
-  renderTable();
 }
 
 function renderTable() {
@@ -1050,37 +1237,12 @@ function renderTable() {
   const countBadge = document.getElementById("table-count-badge");
   const filterBar = document.getElementById("active-filter-bar");
   const filterSummary = document.getElementById("active-filter-summary");
+  if (!tbody) return;
 
-  const searchVal = (document.getElementById("search-input").value || "").toLowerCase().trim();
-  const timeframeVal = document.getElementById("timeframe-filter").value;
-  const assetVal = document.getElementById("asset-filter").value;
-  const statusVal = document.getElementById("status-filter").value;
-
-  const hasPositionData = candidates.some(r => String(r.nJPosition || "").trim() !== "");
-  const hasCompanyData = candidates.some(r => String(r.nJCompanyList || "").trim() !== "");
-
-  const thPos = document.getElementById("th-nJPosition");
-  const thComp = document.getElementById("th-nJCompanyList");
-  if (thPos) thPos.style.display = hasPositionData ? "" : "none";
-  if (thComp) thComp.style.display = hasCompanyData ? "" : "none";
-
-  const activeLabels = [];
-  if (timeframeVal !== "ALL") activeLabels.push(`Timeframe: ${timeframeVal === "WEEK" ? "This Week" : "This Month"}`);
-  if (statusVal !== "ALL") activeLabels.push(`Status: ${statusVal}`);
-  if (assetVal !== "ALL") activeLabels.push(`Asset: ${assetVal}`);
-  if (filterMissingOnly) activeLabels.push("Missing nJDate / nJEID");
-  if (searchVal) activeLabels.push(`Search: "${searchVal}"`);
-
-  if (filterBar && filterSummary) {
-    if (activeLabels.length > 0) {
-      filterBar.classList.remove("hidden");
-      filterBar.classList.add("flex");
-      filterSummary.textContent = activeLabels.join(" • ");
-    } else {
-      filterBar.classList.add("hidden");
-      filterBar.classList.remove("flex");
-    }
-  }
+  const searchVal = (document.getElementById("search-input")?.value || "").toLowerCase().trim();
+  const timeframeVal = document.getElementById("timeframe-filter")?.value || "ALL";
+  const assetVal = document.getElementById("asset-filter")?.value || "ALL";
+  const statusVal = document.getElementById("status-filter")?.value || "ALL";
 
   ["ID", "nJEID", "nJName", "nJPosition", "nJCompanyList", "nJDate", "nJAssetRequest"].forEach(col => {
     const el = document.getElementById(`sort-${col}`);
@@ -1089,12 +1251,28 @@ function renderTable() {
     }
   });
 
+  const hasPosition = candidates.some(c => c.nJPosition && String(c.nJPosition).trim() !== "");
+  const hasCompany = candidates.some(c => c.nJCompanyList && String(c.nJCompanyList).trim() !== "");
+  const thPos = document.getElementById("th-nJPosition");
+  const thComp = document.getElementById("th-nJCompanyList");
+  if (thPos) thPos.classList.toggle("hidden", !hasPosition);
+  if (thComp) thComp.classList.toggle("hidden", !hasCompany);
+
+  const modDateByRecordId = new Map();
+  getAllModifiedAlertItems().forEach(m => {
+    const rId = Number(m.recordId);
+    if (!modDateByRecordId.has(rId)) modDateByRecordId.set(rId, m.modDate);
+  });
+
   const filtered = candidates.filter(row => {
     const { isLate, isThuFri } = evaluateEntryStatus(row);
-    const activityDate = row.Created || row.nJDate;
+    const rId = Number(row.ID);
+    const isModifiedRecord = modDateByRecordId.has(rId) || Boolean(row.isModified);
+    const activityDate = statusVal === "MODIFIED"
+      ? (modDateByRecordId.get(rId) || row.Modified || row.Created)
+      : (row.Created || row.nJDate);
 
     if (filterMissingOnly && row.nJDate && row.nJEID) return false;
-
     if (timeframeVal === "WEEK" && !isInThisWeek(activityDate)) return false;
     if (timeframeVal === "MONTH" && !isInThisMonth(activityDate)) return false;
 
@@ -1103,6 +1281,7 @@ function renderTable() {
 
     if (statusVal === "LATE" && !isLate) return false;
     if (statusVal === "THUFRI" && !isThuFri) return false;
+    if (statusVal === "MODIFIED" && !isModifiedRecord) return false;
     if (statusVal === "ONTIME" && (isLate || isThuFri)) return false;
 
     if (searchVal) {
@@ -1120,6 +1299,29 @@ function renderTable() {
     return true;
   });
 
+  if (filterBar && filterSummary) {
+    const activeParts = [];
+    if (timeframeVal === "WEEK") activeParts.push("This Week");
+    if (timeframeVal === "MONTH") activeParts.push("This Month");
+    if (assetVal === "LAPTOP") activeParts.push("Asset: Laptop");
+    if (assetVal === "DESKTOP") activeParts.push("Asset: Desktop");
+    if (statusVal === "LATE") activeParts.push("Late Entry");
+    if (statusVal === "THUFRI") activeParts.push("Thu / Fri Entry");
+    if (statusVal === "MODIFIED") activeParts.push("Data Modified");
+    if (statusVal === "ONTIME") activeParts.push("On Time");
+    if (filterMissingOnly) activeParts.push("Missing Fields");
+    if (searchVal) activeParts.push(`Search: "${searchVal}"`);
+
+    if (activeParts.length > 0) {
+      filterBar.classList.remove("hidden");
+      filterBar.classList.add("flex");
+      filterSummary.textContent = activeParts.join(" • ");
+    } else {
+      filterBar.classList.add("hidden");
+      filterBar.classList.remove("flex");
+    }
+  }
+
   filtered.sort((a, b) => {
     let valA = a[sortColumn] ?? "";
     let valB = b[sortColumn] ?? "";
@@ -1135,17 +1337,20 @@ function renderTable() {
     return 0;
   });
 
-  countBadge.textContent = `Showing ${filtered.length} of ${candidates.length} records`;
+  if (countBadge) countBadge.textContent = `Showing ${filtered.length} of ${candidates.length} records`;
 
   if (filtered.length === 0) {
     tbody.innerHTML = "";
-    emptyState.classList.remove("hidden");
+    if (emptyState) emptyState.classList.remove("hidden");
     return;
   }
 
-  emptyState.classList.add("hidden");
+  if (emptyState) emptyState.classList.add("hidden");
   tbody.innerHTML = filtered.map(row => {
+    const rId = Number(row.ID);
     const { isLate, isThuFri, dayName } = evaluateEntryStatus(row);
+    const isModifiedRecord = modDateByRecordId.has(rId) || Boolean(row.isModified);
+
     let statusBadge = `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60">On Time</span>`;
     if (isLate) {
       statusBadge = `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60">🚨 Late Entry</span>`;
@@ -1153,63 +1358,43 @@ function renderTable() {
       statusBadge = `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60">📅 ${escapeHtml(dayName)}</span>`;
     }
 
-    const modBadge = row.isModified
+    const modBadge = isModifiedRecord
       ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-violet-50 dark:bg-violet-950/70 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800/60">✏️ Modified</span>`
       : "";
 
-    const simBadge = row.isSimulated
-      ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-50 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/60">Simulated</span>`
-      : "";
-
     const slaBadge = getOnboardingSlaBadge(row.nJDate);
-
-    const posCell = hasPositionData
-      ? `<td class="py-3 px-3 text-slate-700 dark:text-slate-300 text-xs">${escapeHtml(row.nJPosition || "-")}</td>`
-      : "";
-    const compCell = hasCompanyData
-      ? `<td class="py-3 px-3 text-slate-600 dark:text-slate-400 text-xs">${escapeHtml(row.nJCompanyList || "-")}</td>`
-      : "";
+    const posCell = hasPosition ? `<td class="py-3.5 px-3.5 text-slate-700 dark:text-slate-300 text-xs">${escapeHtml(row.nJPosition || "-")}</td>` : "";
+    const compCell = hasCompany ? `<td class="py-3.5 px-3.5 text-slate-600 dark:text-slate-400 text-xs">${escapeHtml(row.nJCompanyList || "-")}</td>` : "";
+    const modDateLine = row.Modified ? ` &bull; Mod: <span class="text-violet-500 dark:text-violet-400 font-medium">${escapeHtml(row.Modified)}</span>` : "";
 
     return `
-      <tr class="hover:bg-indigo-50/40 dark:hover:bg-slate-800/60 transition group">
-        <td class="py-3 px-3 font-mono text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">#${escapeHtml(row.ID)}</td>
-        <td class="py-3 px-3 font-semibold text-indigo-600 dark:text-indigo-400 text-xs whitespace-nowrap">${escapeHtml(row.nJEID || "-")}</td>
-        <td class="py-3 px-3 max-w-[240px]">
-          <div class="flex items-center gap-2.5">
-            <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-100 to-slate-100 dark:from-indigo-950 dark:to-slate-800 text-indigo-700 dark:text-indigo-300 font-bold text-xs flex items-center justify-center shrink-0 border border-indigo-200/60 dark:border-indigo-800/60">
-              ${escapeHtml(getInitials(row.nJName))}
-            </div>
-            <div class="min-w-0">
-              <button type="button" onclick="openCandidateDrawer(${Number(row.ID)})" class="text-left font-semibold text-slate-900 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 leading-snug break-words cursor-pointer transition">
-                ${escapeHtml(row.nJName)}
-              </button>
-              <div class="flex flex-wrap items-center gap-1 mt-1">${statusBadge}${modBadge}${simBadge}</div>
-            </div>
-          </div>
+      <tr class="hover:bg-slate-50/90 dark:hover:bg-slate-800/50 transition">
+        <td class="py-3.5 px-3.5 font-mono-code text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">#${escapeHtml(row.ID)}</td>
+        <td class="py-3.5 px-3.5 font-semibold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">${escapeHtml(row.nJEID || "-")}</td>
+        <td class="py-3.5 px-3.5">
+          <button type="button" onclick="openCandidateDrawer(${rId})" class="text-left font-semibold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-300 transition cursor-pointer">
+            ${escapeHtml(row.nJName)}
+          </button>
+          <div class="flex flex-wrap items-center gap-1.5 mt-1">${statusBadge}${modBadge}</div>
         </td>
         ${posCell}
         ${compCell}
-        <td class="py-3 px-3 whitespace-nowrap">
-          <div class="font-medium text-slate-800 dark:text-slate-200 text-xs">${escapeHtml(row.nJDate || "Missing")}</div>
-          <div class="flex items-center gap-1.5 mt-0.5">
-            <span class="text-[11px] text-slate-400 dark:text-slate-500">Keyed: ${escapeHtml(row.Created || "-")}</span>
+        <td class="py-3.5 px-3.5 whitespace-nowrap">
+          <div class="flex items-center gap-1.5">
+            <span class="font-medium text-slate-800 dark:text-slate-200 text-xs">${escapeHtml(row.nJDate || "-")}</span>
             ${slaBadge}
           </div>
+          <div class="text-[11px] text-slate-400 mt-0.5">Keyed: ${escapeHtml(row.Created || "-")}${modDateLine}</div>
         </td>
-        <td class="py-3 px-3">
-          ${formatAssetPills(row.nJAssetRequest)}
-        </td>
-        <td class="py-3 px-3 text-right whitespace-nowrap">
-          <div class="inline-flex items-center justify-end gap-1.5">
-            <button type="button" onclick="openCandidateDrawer(${Number(row.ID)})" class="inline-flex items-center justify-center p-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 border border-slate-300 dark:border-slate-700 hover:bg-indigo-50 dark:hover:bg-slate-700 hover:border-indigo-300 transition cursor-pointer" title="Inspect candidate details">
+        <td class="py-3.5 px-3.5">${formatAssetPills(row.nJAssetRequest)}</td>
+        <td class="py-3.5 px-3.5 text-right whitespace-nowrap">
+          <div class="inline-flex items-center gap-1.5">
+            <button type="button" onclick="openCandidateDrawer(${rId})" class="inline-flex items-center justify-center p-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-indigo-50 dark:hover:bg-slate-700 hover:text-indigo-700 dark:hover:text-indigo-300 transition cursor-pointer" title="View Candidate Details">
               <i data-lucide="eye" class="w-3.5 h-3.5"></i>
             </button>
-            <button type="button" onclick="openEditModal(${Number(row.ID)})" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-indigo-50 dark:hover:bg-slate-700 hover:text-indigo-700 dark:hover:text-indigo-300 hover:border-indigo-300 transition cursor-pointer" title="Edit record">
+            <button onclick="openEditModal(${rId})" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-indigo-50 dark:hover:bg-slate-700 hover:text-indigo-700 dark:hover:text-indigo-300 hover:border-indigo-300 transition cursor-pointer">
               <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
-              <span>Edit</span>
-            </button>
-            <button type="button" onclick="deleteCandidate(${Number(row.ID)})" class="inline-flex items-center justify-center p-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 text-rose-600 dark:text-rose-400 border border-slate-300 dark:border-slate-700 hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:border-rose-300 transition cursor-pointer" title="Delete row">
-              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              Edit
             </button>
           </div>
         </td>
@@ -1225,7 +1410,6 @@ function buildCombinedAlerts() {
   candidates.forEach(row => {
     const alertId = `ENT-${row.ID}`;
     if (dismissedAlertIds.includes(alertId)) return;
-
     const { isLate, isThuFri, dayName } = evaluateEntryStatus(row);
     if (isLate || isThuFri) {
       entryAlerts.push({
@@ -1246,13 +1430,7 @@ function buildCombinedAlerts() {
     }
   });
 
-  const modAlertsMapped = modificationAlerts
-    .filter(m => !dismissedAlertIds.includes(m.id))
-    .map(m => ({
-      ...m,
-      category: "MODIFIED",
-      sortDate: m.modifiedDate || (m.timestamp ? m.timestamp.split(" ")[0] : "")
-    }));
+  const modAlertsMapped = getAllModifiedAlertItems().filter(m => !dismissedAlertIds.includes(m.id));
 
   return [...modAlertsMapped, ...entryAlerts].sort((a, b) => {
     if (a.sortDate === b.sortDate) return String(b.id).localeCompare(String(a.id));
@@ -1260,27 +1438,20 @@ function buildCombinedAlerts() {
   });
 }
 
-function setAlertTab(tab) {
-  currentAlertTab = tab;
-  document.querySelectorAll(".alert-tab").forEach(btn => {
-    const isActive = btn.getAttribute("data-tab") === tab;
-    btn.className = isActive
-      ? "alert-tab px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-900 transition cursor-pointer whitespace-nowrap"
-      : "alert-tab px-3 py-1.5 rounded-lg text-xs font-medium bg-white/10 text-indigo-100 hover:bg-white/20 transition cursor-pointer whitespace-nowrap";
-  });
-  renderAlerts();
-}
-
 function renderAlerts() {
   const container = document.getElementById("alert-feed-container");
-  const allAlerts = buildCombinedAlerts();
+  if (!container) return;
 
+  const allAlerts = buildCombinedAlerts();
   const entryCount = allAlerts.filter(a => a.category === "ENTRY").length;
   const modCount = allAlerts.filter(a => a.category === "MODIFIED").length;
 
-  document.getElementById("count-tab-ALL").textContent = allAlerts.length;
-  document.getElementById("count-tab-ENTRY").textContent = entryCount;
-  document.getElementById("count-tab-MODIFIED").textContent = modCount;
+  const allTabEl = document.getElementById("count-tab-ALL");
+  const entryTabEl = document.getElementById("count-tab-ENTRY");
+  const modTabEl = document.getElementById("count-tab-MODIFIED");
+  if (allTabEl) allTabEl.textContent = allAlerts.length;
+  if (entryTabEl) entryTabEl.textContent = entryCount;
+  if (modTabEl) modTabEl.textContent = modCount;
 
   const visibleAlerts = allAlerts.filter(a => {
     if (currentAlertTab === "ALL") return true;
@@ -1290,7 +1461,7 @@ function renderAlerts() {
   if (visibleAlerts.length === 0) {
     container.innerHTML = `
       <div class="py-12 px-4 text-center">
-        <div class="w-11 h-11 rounded-full bg-slate-200/70 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto mb-3">
+        <div class="w-11 h-11 rounded-2xl bg-slate-200/70 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto mb-3">
           <i data-lucide="bell-off" class="w-5 h-5"></i>
         </div>
         <p class="text-sm font-semibold text-slate-700 dark:text-slate-200">No alerts in this view</p>
@@ -1304,7 +1475,7 @@ function renderAlerts() {
   container.innerHTML = visibleAlerts.map(alert => {
     if (alert.category === "MODIFIED") {
       const changesHtml = (alert.changes || []).map(ch => `
-        <div class="bg-slate-50 dark:bg-slate-800/80 rounded-lg p-2 border border-slate-200/80 dark:border-slate-700 text-xs">
+        <div class="bg-slate-50 dark:bg-slate-800/80 rounded-xl p-2.5 border border-slate-200/80 dark:border-slate-700 text-xs">
           <div class="font-semibold text-slate-700 dark:text-slate-200 mb-1">${escapeHtml(ch.field)}</div>
           <div class="flex flex-col gap-0.5">
             <span class="text-rose-600 dark:text-rose-400 line-through">Before: ${escapeHtml(ch.before || "(empty)")}</span>
@@ -1314,18 +1485,18 @@ function renderAlerts() {
       `).join("");
 
       return `
-        <div class="bg-white dark:bg-slate-900 rounded-xl p-4 border border-violet-200 dark:border-violet-800/60 shadow-xs space-y-2.5 animate-slide-in">
+        <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-violet-200 dark:border-violet-800/60 shadow-xs space-y-2.5 animate-slide-in">
           <div class="flex items-center justify-between gap-2">
-            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-violet-100 dark:bg-violet-950/80 text-violet-800 dark:text-violet-300">
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-violet-100 dark:bg-violet-950/90 text-violet-800 dark:text-violet-300">
               ✏️ DATA MODIFIED ALERT
             </span>
             <div class="flex items-center gap-2">
               <span class="text-[11px] text-slate-400">${escapeHtml(alert.timestamp)}</span>
-              <button type="button" onclick="dismissSingleAlert('${escapeHtml(alert.id)}')" class="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 text-sm font-bold leading-none cursor-pointer" title="Dismiss alert">&times;</button>
+              <button type="button" onclick="dismissSingleAlert('${escapeHtml(alert.id)}')" class="text-slate-400 hover:text-rose-500 transition cursor-pointer" title="Dismiss alert">&times;</button>
             </div>
           </div>
           <div>
-            <p class="text-sm font-bold text-slate-900 dark:text-white">${escapeHtml(alert.candidateName)} <span class="text-xs font-mono text-slate-400">(#${escapeHtml(alert.recordId)})</span></p>
+            <p class="text-sm font-bold text-slate-900 dark:text-white">${escapeHtml(alert.candidateName)} <span class="text-xs font-mono-code text-slate-400">(#${escapeHtml(alert.recordId)})</span></p>
             <p class="text-xs text-slate-500 dark:text-slate-400">Updated by <span class="font-medium text-slate-700 dark:text-slate-200">${escapeHtml(alert.modifiedBy)}</span></p>
           </div>
           <div class="space-y-1.5">${changesHtml}</div>
@@ -1335,8 +1506,8 @@ function renderAlerts() {
 
     const isLate = alert.subType === "LATE";
     const badgeClass = isLate
-      ? "bg-rose-100 dark:bg-rose-950/80 text-rose-800 dark:text-rose-300"
-      : "bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300";
+      ? "bg-rose-100 dark:bg-rose-950/90 text-rose-800 dark:text-rose-300"
+      : "bg-amber-100 dark:bg-amber-950/90 text-amber-800 dark:text-amber-300";
     const borderClass = isLate
       ? "border-rose-200 dark:border-rose-800/60"
       : "border-amber-200 dark:border-amber-800/60";
@@ -1345,18 +1516,18 @@ function renderAlerts() {
       : `📅 ${String(alert.dayName || "THU/FRI").toUpperCase()} ENTRY ALERT`;
 
     return `
-      <div class="bg-white dark:bg-slate-900 rounded-xl p-4 border ${borderClass} shadow-xs space-y-2 animate-slide-in">
+      <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 border ${borderClass} shadow-xs space-y-2 animate-slide-in">
         <div class="flex items-center justify-between gap-2">
           <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold ${badgeClass}">
             ${escapeHtml(titleText)}
           </span>
           <div class="flex items-center gap-2">
             <span class="text-[11px] text-slate-400">${escapeHtml(alert.timestamp)}</span>
-            <button type="button" onclick="dismissSingleAlert('${escapeHtml(alert.id)}')" class="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 text-sm font-bold leading-none cursor-pointer" title="Dismiss alert">&times;</button>
+            <button type="button" onclick="dismissSingleAlert('${escapeHtml(alert.id)}')" class="text-slate-400 hover:text-rose-500 transition cursor-pointer" title="Dismiss alert">&times;</button>
           </div>
         </div>
         <div>
-          <p class="text-sm font-bold text-slate-900 dark:text-white">${escapeHtml(alert.candidateName)} <span class="text-xs font-mono text-slate-400">(#${escapeHtml(alert.recordId)})</span></p>
+          <p class="text-sm font-bold text-slate-900 dark:text-white">${escapeHtml(alert.candidateName)} <span class="text-xs font-mono-code text-slate-400">(#${escapeHtml(alert.recordId)})</span></p>
           <p class="text-xs text-slate-600 dark:text-slate-400">${escapeHtml(alert.position)} &bull; ${escapeHtml(alert.company)}</p>
         </div>
         <div class="grid grid-cols-2 gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800 text-xs">
@@ -1366,7 +1537,7 @@ function renderAlerts() {
           </div>
           <div>
             <span class="text-slate-400 block text-[11px]">Keyed In Date</span>
-            <span class="font-semibold ${isLate ? "text-rose-600 dark:text-rose-400" : "text-amber-700 dark:text-amber-400"}">${escapeHtml(alert.createdDate)}</span>
+            <span class="font-semibold ${isLate ? "text-rose-600 dark:text-rose-400" : "text-amber-700 dark:text-amber-300"}">${escapeHtml(alert.createdDate)}</span>
           </div>
         </div>
       </div>
@@ -1376,42 +1547,109 @@ function renderAlerts() {
   if (window.lucide) window.lucide.createIcons();
 }
 
-function clearAlerts() {
-  modificationAlerts = [];
-  dismissedAlertIds = [];
-  candidates.forEach(c => { c.isModified = false; });
-  saveCandidatesToStorage();
-  saveModAlertsToStorage();
-  saveDismissedAlertsToStorage();
-  renderAll();
-  showToast("Cleared modification alerts and reset dismissed feed.", "info");
+function openCandidateDrawer(id) {
+  const row = candidates.find(c => Number(c.ID) === Number(id));
+  if (!row) return;
+
+  const { isLate, isThuFri, dayName } = evaluateEntryStatus(row);
+  const joinDt = parseLocalDate(row.nJDate);
+  const createdDt = parseLocalDate(row.Created);
+  const leadDays = (joinDt && createdDt) ? Math.round((joinDt.getTime() - createdDt.getTime()) / 86400000) : null;
+
+  document.getElementById("drawer-avatar").textContent = getInitials(row.nJName);
+  document.getElementById("drawer-id-badge").textContent = `SharePoint ID #${row.ID}`;
+  document.getElementById("drawer-name").textContent = row.nJName;
+  document.getElementById("drawer-eid").textContent = `Employee ID: ${row.nJEID || "Not Assigned"}`;
+
+  let statusHtml = `<span class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60">On-Time Entry</span>`;
+  if (isLate) {
+    statusHtml = `<span class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-50 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60">🚨 Late Entry Alert</span>`;
+  } else if (isThuFri) {
+    statusHtml = `<span class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60">📅 ${escapeHtml(dayName)} Entry Alert</span>`;
+  }
+
+  const recordMods = getAllModifiedAlertItems().filter(m => Number(m.recordId) === Number(row.ID));
+  const modHistoryHtml = recordMods.length > 0
+    ? recordMods.map(m => `
+        <div class="p-3 rounded-xl bg-violet-50/70 dark:bg-violet-950/50 border border-violet-200/80 dark:border-violet-800/60 text-xs space-y-1">
+          <div class="flex items-center justify-between text-violet-800 dark:text-violet-300 font-semibold">
+            <span>Modified by ${escapeHtml(m.modifiedBy)}</span>
+            <span class="text-[11px] font-normal">${escapeHtml(m.timestamp)}</span>
+          </div>
+          ${(m.changes || []).map(ch => `<div><strong>${escapeHtml(ch.field)}:</strong> <span class="line-through text-rose-600 dark:text-rose-400">${escapeHtml(ch.before || "(empty)")}</span> &rarr; <span class="text-emerald-700 dark:text-emerald-400 font-semibold">${escapeHtml(ch.after || "(empty)")}</span></div>`).join("")}
+        </div>
+      `).join("")
+    : `<p class="text-xs text-slate-400 italic">No field modifications logged for this candidate.</p>`;
+
+  document.getElementById("drawer-body").innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      ${statusHtml}
+      ${getOnboardingSlaBadge(row.nJDate)}
+    </div>
+
+    <div class="grid grid-cols-2 gap-3 bg-slate-50 dark:bg-slate-800/70 p-4 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 text-xs">
+      <div>
+        <span class="text-slate-400 block">Joining Date (nJDate)</span>
+        <strong class="text-sm text-slate-900 dark:text-white mt-0.5 block">${escapeHtml(row.nJDate || "-")}</strong>
+      </div>
+      <div>
+        <span class="text-slate-400 block">Keyed In Date (Created)</span>
+        <strong class="text-sm text-slate-900 dark:text-white mt-0.5 block">${escapeHtml(row.Created || "-")}</strong>
+      </div>
+      <div>
+        <span class="text-slate-400 block">Last Modified (Table2)</span>
+        <strong class="text-sm text-violet-600 dark:text-violet-300 mt-0.5 block">${escapeHtml(row.Modified || "Never Modified")}</strong>
+      </div>
+      <div>
+        <span class="text-slate-400 block">Submission Lead Time</span>
+        <strong class="text-slate-800 dark:text-slate-200 mt-0.5 block">${leadDays === null ? "N/A" : leadDays < 0 ? `${Math.abs(leadDays)}d late` : leadDays === 0 ? "Same day" : `${leadDays}d notice`}</strong>
+      </div>
+    </div>
+
+    <div>
+      <h4 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">IT Asset &amp; Access Requests</h4>
+      ${formatAssetPills(row.nJAssetRequest)}
+    </div>
+
+    <div>
+      <h4 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Modification Audit History</h4>
+      <div class="space-y-2">${modHistoryHtml}</div>
+    </div>
+  `;
+
+  const editBtn = document.getElementById("drawer-edit-btn");
+  if (editBtn) {
+    editBtn.onclick = () => {
+      closeCandidateDrawer();
+      openEditModal(row.ID);
+    };
+  }
+
+  const drawer = document.getElementById("candidate-drawer");
+  drawer.classList.remove("hidden");
+  drawer.classList.add("flex");
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function closeCandidateDrawer() {
+  const drawer = document.getElementById("candidate-drawer");
+  if (!drawer) return;
+  drawer.classList.add("hidden");
+  drawer.classList.remove("flex");
 }
 
 function renderAll() {
-  updatePeriodLabels();
   renderKPIs();
-  renderUpcomingSpotlight();
+  renderOnboardingRadar();
   evaluateDataHealth();
   renderTable();
   renderAlerts();
-  renderCharts();
+  if (analyticsVisible) renderCharts();
 }
 
 // =========================================================================
-// 8. MODAL HANDLERS (EDIT RECORD, DELETE ROW & NEW ENTRY SIMULATION)
+// 8. MODAL HANDLERS & EXCEL IMPORT / EXPORT
 // =========================================================================
-function deleteCandidate(id) {
-  const target = candidates.find(c => Number(c.ID) === Number(id));
-  if (!target) return;
-
-  candidates = candidates.filter(c => Number(c.ID) !== Number(id));
-  modificationAlerts = modificationAlerts.filter(m => Number(m.recordId) !== Number(id));
-  saveCandidatesToStorage();
-  saveModAlertsToStorage();
-  renderAll();
-  showToast(`Deleted record #${id} (${target.nJName}).`, "info");
-}
-
 function openEditModal(id) {
   const record = candidates.find(c => Number(c.ID) === Number(id));
   if (!record) return;
@@ -1435,7 +1673,7 @@ function closeEditModal() {
   modal.classList.remove("flex");
 }
 
-document.getElementById("edit-form").addEventListener("submit", function (e) {
+document.getElementById("edit-form")?.addEventListener("submit", function (e) {
   e.preventDefault();
   const id = Number(document.getElementById("edit-id").value);
   const record = candidates.find(c => Number(c.ID) === id);
@@ -1467,8 +1705,9 @@ document.getElementById("edit-form").addEventListener("submit", function (e) {
   record.nJAssetRequest = newAsset;
 
   if (changes.length > 0) {
-    record.isModified = true;
     const todayStr = getTodayISO();
+    record.isModified = true;
+    record.Modified = todayStr;
     modificationAlerts.unshift({
       id: "MOD-" + Math.floor(1000 + Math.random() * 9000),
       type: "MODIFIED",
@@ -1479,12 +1718,11 @@ document.getElementById("edit-form").addEventListener("submit", function (e) {
       modifiedBy: modifiedBy,
       changes: changes
     });
-    saveCandidatesToStorage();
     saveModAlertsToStorage();
-    showToast(`Excel row #${id} updated & Before/After Teams alert fired!`, "warning");
-  } else {
     saveCandidatesToStorage();
-    showToast("No changes detected in monitored fields (nJEID, nJName, nJDate, nJAssetRequest).", "info");
+    showToast(`Teams Modified Alert counted for #${id} (${newName})!`, "success");
+  } else {
+    showToast("No changes detected in nJEID, nJName, nJDate, or nJAssetRequest.", "info");
   }
 
   closeEditModal();
@@ -1507,9 +1745,9 @@ function closeNewEntryModal() {
   modal.classList.remove("flex");
 }
 
-document.getElementById("new-entry-form").addEventListener("submit", function (e) {
+document.getElementById("new-entry-form")?.addEventListener("submit", function (e) {
   e.preventDefault();
-  const maxId = candidates.reduce((max, c) => Math.max(max, Number(c.ID) || 0), 3168);
+  const maxId = candidates.reduce((max, c) => Math.max(max, Number(c.ID) || 0), 3100);
   const selectedAssets = Array.from(document.querySelectorAll('input[name="new-asset-cb"]:checked'))
     .map(cb => cb.value)
     .join(", ");
@@ -1522,6 +1760,7 @@ document.getElementById("new-entry-form").addEventListener("submit", function (e
     nJCompanyList: document.getElementById("new-company").value,
     nJDate: document.getElementById("new-njdate").value,
     Created: document.getElementById("new-created").value,
+    Modified: "",
     nJAssetRequest: selectedAssets || "None",
     isModified: false,
     isSimulated: true
@@ -1529,13 +1768,11 @@ document.getElementById("new-entry-form").addEventListener("submit", function (e
 
   candidates.unshift(newRow);
   saveCandidatesToStorage();
-
-  const { isLate, isThuFri, dayName } = evaluateEntryStatus(newRow);
-
   closeNewEntryModal();
   this.reset();
   renderAll();
 
+  const { isLate, isThuFri, dayName } = evaluateEntryStatus(newRow);
   if (isLate) {
     showToast(`🚨 Late Recruitment Entry Alert fired for ${newRow.nJName}!`, "danger");
   } else if (isThuFri) {
@@ -1545,334 +1782,213 @@ document.getElementById("new-entry-form").addEventListener("submit", function (e
   }
 });
 
-// =========================================================================
-// 9. MANUAL EXCEL UPLOAD & EXECUTIVE SUMMARY REPORT EXPORT (.XLSX)
-// =========================================================================
-document.getElementById("excel-upload-input").addEventListener("change", function (e) {
+document.getElementById("excel-upload-input")?.addEventListener("change", function (e) {
   const file = e.target.files[0];
   if (!file) return;
+
+  if (typeof XLSX === "undefined") {
+    showToast("Excel parser library (SheetJS) is still loading or blocked by network. Please check internet connection.", "danger");
+    e.target.value = "";
+    return;
+  }
 
   const reader = new FileReader();
   reader.onload = function (evt) {
     try {
-      const data = new Uint8Array(evt.target.result);
-      const workbook = XLSX.read(data, { type: "array" });
-      const firstSheetName = workbook.SheetNames[0];
-      const worksheet = workbook.Sheets[firstSheetName];
-      const jsonRows = XLSX.utils.sheet_to_json(worksheet, { defval: "" });
+      const jsonRows = parseWorkbookRows(evt.target.result);
 
       if (!jsonRows || jsonRows.length === 0) {
         showToast("The uploaded Excel file appears to be empty.", "warning");
         return;
       }
 
-      const parsedCandidates = normalizeIncomingRows(jsonRows);
-      candidates = parsedCandidates;
+      // A manual upload replaces the connected file as the data source
+      disconnectExcelFile();
+      updateSyncBadge("Manual upload", false);
+
+      // Reset stale browser modification alerts so counts match the uploaded Excel file
       modificationAlerts = [];
-      dismissedAlertIds = [];
-      saveCandidatesToStorage();
       saveModAlertsToStorage();
-      saveDismissedAlertsToStorage();
 
-      document.getElementById("kpi-file-label").textContent = file.name;
-      updateSyncBadge(`Manual File • ${file.name}`, false);
-
+      candidates = normalizeIncomingRows(jsonRows);
+      saveCandidatesToStorage();
+      const modCount = candidates.filter(c => c.isModified).length;
+      const labelEl = document.getElementById("kpi-file-label");
+      if (labelEl) labelEl.textContent = file.name;
       renderAll();
-      showToast(`Loaded ${parsedCandidates.length} rows from "${file.name}".`, "success");
+      showToast(
+        modCount > 0
+          ? `Loaded ${candidates.length} rows (${modCount} modified) from "${file.name}".`
+          : `Loaded ${candidates.length} rows from "${file.name}" & recalculated Teams alert KPIs.`,
+        "success"
+      );
     } catch (err) {
-      console.error(err);
-      showToast("Failed to parse Excel file. Please verify the file format.", "danger");
+      console.error("Excel parse error:", err);
+      showToast(`Failed to parse Excel file: ${err.message || "Please verify the file format."}`, "danger");
     }
   };
   reader.readAsArrayBuffer(file);
   e.target.value = "";
 });
 
-function autoFitSheetColumns(ws, rowsArray) {
-  if (!rowsArray || rowsArray.length === 0) return;
-  const colWidths = [];
-  rowsArray.forEach(row => {
-    row.forEach((cellVal, colIdx) => {
-      const len = String(cellVal === null || cellVal === undefined ? "" : cellVal).length;
-      colWidths[colIdx] = Math.max(colWidths[colIdx] || 12, Math.min(len + 4, 65));
-    });
-  });
-  ws["!cols"] = colWidths.map(wch => ({ wch }));
-}
-
 function exportManagementSummary() {
   try {
     const todayStr = getTodayISO();
-    const todayDt = parseLocalDate(todayStr);
-    const msPerDay = 86400000;
-    const weekLabel = document.getElementById("label-week-range")?.textContent || "Current Week";
-    const monthLabel = document.getElementById("label-month-range")?.textContent || "Current Month";
-    const sourceLabel = document.getElementById("kpi-file-label")?.textContent || "Recruitment Center Data.xlsx";
+    const { monday, sunday, today } = getCurrentWeekBounds();
+    const weekLabel = `${formatDateToLocalISO(monday)} to ${formatDateToLocalISO(sunday)}`;
+    const monthLabel = today.toLocaleDateString("en-US", { month: "long", year: "numeric" });
 
-    const totalCandidates = candidates.length;
-    let lateAll = 0, thuFriAll = 0, onTimeAll = 0;
-    let laptopAll = 0, desktopAll = 0;
+    let lateW = 0, lateM = 0, lateAll = 0;
+    let tfW = 0, tfM = 0, tfAll = 0;
+    let modW = 0, modM = 0;
+    let lapW = 0, lapM = 0, lapAll = 0;
+    let dskW = 0, dskM = 0, dskAll = 0;
 
-    candidates.forEach(row => {
-      const { isLate, isThuFri } = evaluateEntryStatus(row);
-      if (isLate) lateAll++;
-      else if (isThuFri) thuFriAll++;
-      else onTimeAll++;
+    const flaggedRows = [];
+    const assetChecklistRows = [];
 
-      if (hasAsset(row, "laptop")) laptopAll++;
-      if (hasAsset(row, "desktop")) desktopAll++;
+    candidates.forEach(c => {
+      const { isLate, isThuFri, dayName } = evaluateEntryStatus(c);
+      const actDate = c.Created || c.nJDate;
+      const inW = isInThisWeek(actDate);
+      const inM = isInThisMonth(actDate);
+
+      if (isLate) {
+        lateAll++;
+        if (inW) lateW++;
+        if (inM) lateM++;
+      } else if (isThuFri) {
+        tfAll++;
+        if (inW) tfW++;
+        if (inM) tfM++;
+      }
+
+      if (isLate || isThuFri) {
+        const joinDt = parseLocalDate(c.nJDate);
+        const createdDt = parseLocalDate(c.Created);
+        const leadDays = (joinDt && createdDt) ? Math.round((joinDt - createdDt) / 86400000) : "";
+        flaggedRows.push({
+          "SharePoint ID": c.ID,
+          "Employee ID": c.nJEID || "-",
+          "Candidate Name": c.nJName,
+          "Alert Category": isLate ? "Late Entry" : `Thu/Fri Entry (${dayName})`,
+          "Joining Date": c.nJDate || "-",
+          "Keyed In Date": c.Created || "-",
+          "Lead Time (Days)": leadDays === "" ? "-" : (leadDays < 0 ? `${Math.abs(leadDays)} day(s) late` : `${leadDays} day(s) notice`),
+          "IT Assets Requested": c.nJAssetRequest || "None"
+        });
+      }
+
+      const hasLap = hasAsset(c, "laptop");
+      const hasDsk = hasAsset(c, "desktop");
+      if (hasLap) { lapAll++; if (inW) lapW++; if (inM) lapM++; }
+      if (hasDsk) { dskAll++; if (inW) dskW++; if (inM) dskM++; }
+
+      if (hasLap || hasDsk) {
+        assetChecklistRows.push({
+          "SharePoint ID": c.ID,
+          "Employee ID": c.nJEID || "Pending",
+          "Candidate Name": c.nJName,
+          "Joining Date": c.nJDate || "-",
+          "Hardware Type": [hasLap ? "Laptop" : "", hasDsk ? "Desktop" : ""].filter(Boolean).join(" + "),
+          "Full Asset Request": c.nJAssetRequest || "None"
+        });
+      }
     });
 
-    const onTimePct = totalCandidates > 0 ? `${Math.round((onTimeAll / totalCandidates) * 100)}%` : "0%";
-
-    const summaryAOA = [
-      ["RECRUITMENT CENTER — HR & IT MONITORING REPORT"],
-      ["Generated Date:", todayStr, "", "Data Source:", sourceLabel],
-      ["Reporting Week:", weekLabel, "", "Reporting Month:", monthLabel],
-      [],
-      [
-        "Category",
-        "KPI Metric",
-        "This Week",
-        "This Month",
-        "All-Time Total",
-        "Rule & Management Meaning"
-      ],
-      [
-        "Overall Volume",
-        "Total Candidate Records",
-        "-",
-        "-",
-        totalCandidates,
-        "Total candidate rows synced from SharePoint NewRecruit (Table2)."
-      ],
-      [
-        "Overall Volume",
-        "On-Time Submissions",
-        "-",
-        "-",
-        `${onTimeAll} (${onTimePct})`,
-        "Keyed in before joining date on Mon–Wed (meets recruitment SLA)."
-      ],
-      [
-        "Entry Compliance",
-        "Late Entry Alerts",
-        Number(document.getElementById("kpi-late-week").textContent),
-        Number(document.getElementById("kpi-late-month").textContent),
-        lateAll,
-        "URGENT: Keyed in ON or AFTER joining date (Created >= nJDate). Requires immediate IT setup."
-      ],
-      [
-        "Entry Compliance",
-        "Thu / Fri Entry Alerts",
-        Number(document.getElementById("kpi-thufri-week").textContent),
-        Number(document.getElementById("kpi-thufri-month").textContent),
-        thuFriAll,
-        "ADVISORY: Non-late entries keyed on Thursday or Friday (tight weekend turnaround for Monday joiners)."
-      ],
-      [
-        "Audit & Changes",
-        "Data Modified Alerts",
-        Number(document.getElementById("kpi-modified-week").textContent),
-        Number(document.getElementById("kpi-modified-month").textContent),
-        modificationAlerts.length,
-        "Edits to critical fields (nJEID, nJName, nJDate, or nJAssetRequest) after initial entry."
-      ],
-      [
-        "IT Hardware Demand",
-        "Laptop Requests",
-        Number(document.getElementById("kpi-laptop-week").textContent),
-        Number(document.getElementById("kpi-laptop-month").textContent),
-        laptopAll,
-        "Candidates requiring Laptop provisioning from IT."
-      ],
-      [
-        "IT Hardware Demand",
-        "Desktop Requests",
-        Number(document.getElementById("kpi-desktop-week").textContent),
-        Number(document.getElementById("kpi-desktop-month").textContent),
-        desktopAll,
-        "Candidates requiring Desktop workstation provisioning from IT."
-      ]
-    ];
-
-    const flaggedAOA = [
-      ["FLAGGED ENTRY ALERTS (LATE & THURSDAY/FRIDAY SUBMISSIONS)"],
-      ["Generated Date:", todayStr, "", "Total Flagged Records:", lateAll + thuFriAll],
-      [],
-      [
-        "Alert Priority",
-        "SharePoint ID",
-        "Employee ID (nJEID)",
-        "Candidate Name (nJName)",
-        "Joining Date (nJDate)",
-        "Keyed In Date (Created)",
-        "Day Keyed In",
-        "Lead Time (Days)",
-        "Requested IT Assets",
-        "Recommended Action"
-      ]
-    ];
-
-    candidates
-      .filter(r => {
-        const st = evaluateEntryStatus(r);
-        return st.isLate || st.isThuFri;
-      })
-      .sort((a, b) => String(b.Created || "").localeCompare(String(a.Created || "")))
-      .forEach(r => {
-        const st = evaluateEntryStatus(r);
-        const jDt = parseLocalDate(r.nJDate);
-        const cDt = parseLocalDate(r.Created);
-        let leadText = "Unknown";
-        if (jDt && cDt) {
-          const diff = Math.round((jDt.getTime() - cDt.getTime()) / msPerDay);
-          if (diff < 0) leadText = `${Math.abs(diff)} day(s) late`;
-          else if (diff === 0) leadText = "Same day (0 days notice)";
-          else leadText = `${diff} day(s) notice`;
-        }
-
-        flaggedAOA.push([
-          st.isLate ? "HIGH — LATE ENTRY" : "MEDIUM — THU/FRI ENTRY",
-          r.ID,
-          r.nJEID || "Pending",
-          r.nJName,
-          r.nJDate || "Missing",
-          r.Created || "-",
-          st.dayName,
-          leadText,
-          r.nJAssetRequest || "None",
-          st.isLate
-            ? "Expedite IT hardware & email setup immediately"
-            : "Verify IT hardware readiness before Monday onboarding"
-        ]);
-      });
-
-    if (flaggedAOA.length === 4) {
-      flaggedAOA.push(["None", "-", "-", "No Late or Thu/Fri alerts recorded", "-", "-", "-", "-", "-", "-"]);
-    }
-
-    const itChecklistAOA = [
-      ["IT ASSET & ONBOARDING READINESS CHECKLIST (SORTED BY JOINING DATE)"],
-      ["Generated Date:", todayStr, "", "Total Candidates:", totalCandidates],
-      [],
-      [
-        "Onboarding Timeline",
-        "Joining Date (nJDate)",
-        "SharePoint ID",
-        "Employee ID (nJEID)",
-        "Candidate Name (nJName)",
-        "Requested IT Assets",
-        "Entry Compliance Status"
-      ]
-    ];
-
-    [...candidates]
-      .sort((a, b) => String(a.nJDate || "9999-12-31").localeCompare(String(b.nJDate || "9999-12-31")))
-      .forEach(r => {
-        const st = evaluateEntryStatus(r);
-        const jDt = parseLocalDate(r.nJDate);
-        let timeline = "Missing Joining Date";
-        if (jDt && todayDt) {
-          const diff = Math.round((jDt.getTime() - todayDt.getTime()) / msPerDay);
-          if (diff < 0) timeline = `Joined (${Math.abs(diff)} day(s) ago)`;
-          else if (diff === 0) timeline = "JOINING TODAY";
-          else if (diff <= 3) timeline = `URGENT (In ${diff} day(s))`;
-          else timeline = `Upcoming (In ${diff} day(s))`;
-        }
-
-        itChecklistAOA.push([
-          timeline,
-          r.nJDate || "Missing",
-          r.ID,
-          r.nJEID || "Pending",
-          r.nJName,
-          r.nJAssetRequest || "None",
-          st.isLate ? "Late Entry" : st.isThuFri ? `${st.dayName} Entry` : "On Time"
-        ]);
-      });
-
-    const modLogAOA = [
-      ["CRITICAL FIELD MODIFICATION AUDIT LOG (BEFORE VS. AFTER)"],
-      ["Generated Date:", todayStr, "", "Tracked Fields:", "nJEID, nJName, nJDate, nJAssetRequest"],
-      [],
-      [
-        "Timestamp",
-        "SharePoint ID",
-        "Candidate Name",
-        "Modified By",
-        "Field Changed",
-        "Previous Value (Before)",
-        "Updated Value (After)"
-      ]
-    ];
-
-    modificationAlerts.forEach(m => {
-      (m.changes || []).forEach(ch => {
-        modLogAOA.push([
-          m.timestamp,
-          m.recordId,
-          m.candidateName,
-          m.modifiedBy,
-          ch.field,
-          ch.before || "(empty)",
-          ch.after || "(empty)"
-        ]);
-      });
+    const allModAlerts = getAllModifiedAlertItems();
+    allModAlerts.forEach(a => {
+      if (isInThisWeek(a.modDate)) modW++;
+      if (isInThisMonth(a.modDate)) modM++;
     });
 
-    if (modLogAOA.length === 4) {
-      modLogAOA.push(["-", "-", "No critical field modifications logged yet", "-", "-", "-", "-"]);
-    }
+    const summarySheetData = [
+      ["RECRUITMENT CENTER — TEAMS ALERT & IT ASSET SUMMARY", "", "", "", ""],
+      ["Report Generated On:", todayStr, "", "Active Week:", weekLabel],
+      ["Active Month:", monthLabel, "", "Total Records:", candidates.length],
+      ["", "", "", "", ""],
+      ["Category", "KPI Metric", "This Week", "This Month", "All-Time Total"],
+      ["Teams Entry Alert", "Late Entry Alerts (Created >= nJDate)", lateW, lateM, lateAll],
+      ["Teams Entry Alert", "Thu / Fri Entry Alerts", tfW, tfM, tfAll],
+      ["Teams Modified Alert", "Data Modified Alerts (Table2 Modified)", modW, modM, allModAlerts.length],
+      ["IT Provisioning", "Laptop Requests", lapW, lapM, lapAll],
+      ["IT Provisioning", "Desktop Workstation Requests", dskW, dskM, dskAll]
+    ];
 
     const wb = XLSX.utils.book_new();
+    const ws1 = XLSX.utils.aoa_to_sheet(summarySheetData);
+    ws1["!cols"] = [{ wch: 24 }, { wch: 42 }, { wch: 14 }, { wch: 14 }, { wch: 18 }];
+    XLSX.utils.book_append_sheet(wb, ws1, "1_Executive_Summary");
 
-    const wsSummary = XLSX.utils.aoa_to_sheet(summaryAOA);
-    autoFitSheetColumns(wsSummary, summaryAOA);
-    XLSX.utils.book_append_sheet(wb, wsSummary, "1_Executive_Summary");
+    const ws2 = XLSX.utils.json_to_sheet(flaggedRows.length > 0 ? flaggedRows : [{ Status: "No flagged entry alerts" }]);
+    ws2["!cols"] = [{ wch: 14 }, { wch: 15 }, { wch: 36 }, { wch: 22 }, { wch: 14 }, { wch: 14 }, { wch: 18 }, { wch: 32 }];
+    XLSX.utils.book_append_sheet(wb, ws2, "2_Flagged_Entry_Alerts");
 
-    const wsFlagged = XLSX.utils.aoa_to_sheet(flaggedAOA);
-    autoFitSheetColumns(wsFlagged, flaggedAOA);
-    XLSX.utils.book_append_sheet(wb, wsFlagged, "2_Flagged_Entry_Alerts");
+    const ws3 = XLSX.utils.json_to_sheet(assetChecklistRows.length > 0 ? assetChecklistRows : [{ Status: "No Laptop/Desktop requests" }]);
+    ws3["!cols"] = [{ wch: 14 }, { wch: 15 }, { wch: 36 }, { wch: 14 }, { wch: 18 }, { wch: 34 }];
+    XLSX.utils.book_append_sheet(wb, ws3, "3_IT_Asset_Checklist");
 
-    const wsChecklist = XLSX.utils.aoa_to_sheet(itChecklistAOA);
-    autoFitSheetColumns(wsChecklist, itChecklistAOA);
-    XLSX.utils.book_append_sheet(wb, wsChecklist, "3_IT_Asset_Checklist");
-
-    const wsMods = XLSX.utils.aoa_to_sheet(modLogAOA);
-    autoFitSheetColumns(wsMods, modLogAOA);
-    XLSX.utils.book_append_sheet(wb, wsMods, "4_Data_Modified_Log");
+    const modRows = allModAlerts.map(a => ({
+      "Alert ID": a.id,
+      "Record ID": a.recordId,
+      "Candidate Name": a.candidateName,
+      "Modified Date": a.modDate,
+      "Updated By": a.modifiedBy,
+      "Summary": (a.changes || []).map(c => `${c.field}: ${c.before} -> ${c.after}`).join(" | ")
+    }));
+    const ws4 = XLSX.utils.json_to_sheet(modRows.length > 0 ? modRows : [{ Status: "No modified alerts recorded yet" }]);
+    ws4["!cols"] = [{ wch: 18 }, { wch: 12 }, { wch: 34 }, { wch: 15 }, { wch: 22 }, { wch: 48 }];
+    XLSX.utils.book_append_sheet(wb, ws4, "4_Data_Modified_Log");
 
     XLSX.writeFile(wb, `Recruitment_Alert_Summary_${todayStr}.xlsx`);
-    showToast("Exported formatted 4-tab Management Summary report!", "success");
+    showToast("Exported Executive Summary Excel workbook!", "success");
   } catch (err) {
     console.error(err);
-    showToast("Failed to export summary report.", "danger");
+    showToast("Could not export Excel report.", "danger");
   }
 }
 
 // =========================================================================
-// 10. EVENT LISTENERS & INITIALIZATION
+// 9. EVENT LISTENERS & INITIALIZATION
 // =========================================================================
-document.getElementById("search-input").addEventListener("input", () => {
+document.getElementById("search-input")?.addEventListener("input", () => {
   activeKpiId = null;
   updateKpiBoxHighlights();
   renderTable();
 });
-document.getElementById("timeframe-filter").addEventListener("change", () => {
+document.getElementById("timeframe-filter")?.addEventListener("change", () => {
   activeKpiId = null;
   updateKpiBoxHighlights();
   renderTable();
 });
-document.getElementById("asset-filter").addEventListener("change", () => {
+document.getElementById("asset-filter")?.addEventListener("change", () => {
   activeKpiId = null;
   updateKpiBoxHighlights();
   renderTable();
 });
-document.getElementById("status-filter").addEventListener("change", () => {
+document.getElementById("status-filter")?.addEventListener("change", () => {
   activeKpiId = null;
   updateKpiBoxHighlights();
   renderTable();
+});
+
+// Close open modals/drawers on Escape key or backdrop click
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    closeEditModal();
+    closeNewEntryModal();
+    closeCandidateDrawer();
+  }
+});
+
+["edit-modal", "new-entry-modal", "candidate-drawer"].forEach(overlayId => {
+  document.getElementById(overlayId)?.addEventListener("click", (e) => {
+    if (e.target.id === overlayId) {
+      if (overlayId === "edit-modal") closeEditModal();
+      if (overlayId === "new-entry-modal") closeNewEntryModal();
+      if (overlayId === "candidate-drawer") closeCandidateDrawer();
+    }
+  });
 });
 
 function startLiveHeaderClock() {
@@ -1887,7 +2003,7 @@ function startLiveHeaderClock() {
   setInterval(update, 1000);
 }
 
-window.addEventListener("DOMContentLoaded", () => {
+window.addEventListener("DOMContentLoaded", async () => {
   updateThemeToggleUI(isDarkModeActive());
   candidates = loadCandidatesFromStorage();
   modificationAlerts = loadModAlertsFromStorage();
@@ -1895,6 +2011,7 @@ window.addEventListener("DOMContentLoaded", () => {
   startLiveHeaderClock();
   renderAll();
   if (window.lucide) window.lucide.createIcons();
+  await restoreConnectedFile();
   autoSyncDashboardData(true);
   startAutomaticSyncLoop();
 });
